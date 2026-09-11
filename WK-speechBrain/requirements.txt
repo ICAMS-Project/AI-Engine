@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+python-dotenv
+speechbrain
+torch
+torchaudio
+requests
+python-multipart
+pika

@@ -1,0 +1,6 @@
+.env
+__pycache__/
+venv/
+pretrained_models/
+temp_*.wav
+data/

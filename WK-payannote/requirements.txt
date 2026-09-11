@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+python-multipart
+python-dotenv
+requests
+torch
+torchaudio
+pyannote.audio
+pydantic
