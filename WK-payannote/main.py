@@ -9,15 +9,29 @@ from dotenv import load_dotenv
 from diarize_utils import convert_video_to_wav, run_diarization, slice_audio_segment, get_device
 from progress_notifier import ProgressNotifier
 
+from contextlib import asynccontextmanager
+
 load_dotenv()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Tự động khởi chạy RabbitMQ Worker chạy ngầm song song với API
+    if os.getenv("RABBITMQ_HOST"):
+        from worker import start_worker_thread
+        print("[*] [System] Đang khởi động RabbitMQ Worker chạy song song cùng Web API...")
+        start_worker_thread()
+    yield
+    print("[*] [System] Đang tắt service...")
 
 app = FastAPI(
     title="PyAnnote Video Diarization & Segmentation Service",
-    description="Dịch vụ nhận video, tự trích xuất WAV 16kHz, tách câu theo từng người nói và liên tục báo cáo tiến độ về Backend."
+    description="Dịch vụ nhận video, tự trích xuất WAV 16kHz, tách câu theo từng người nói và liên tục báo cáo tiến độ về Backend.",
+    lifespan=lifespan
 )
 
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", 8008))
+
 
 def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optional[int] = None):
     """
