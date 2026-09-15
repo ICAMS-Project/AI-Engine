@@ -1,0 +1,9 @@
+openai-whisper
+fastapi
+uvicorn
+pika
+requests
+python-dotenv
+pydantic
+torch
+torchaudio

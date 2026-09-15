@@ -16,28 +16,38 @@ if HF_TOKEN:
 _pipeline = None
 
 def get_device():
-    """Tự động chọn phần cứng tốt nhất (CUDA -> MPS Mac -> CPU)"""
+    """Tự động chọn phần cứng tốt nhất (Ưu tiên GPU: CUDA -> MPS Apple Silicon -> CPU)"""
+    env_device = os.getenv("DEVICE", "").lower().strip()
+    if env_device in ["cuda", "mps", "cpu"]:
+        return torch.device(env_device)
     if torch.cuda.is_available():
         return torch.device("cuda")
     elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
         return torch.device("mps")
     return torch.device("cpu")
 
+
 def load_pipeline():
     """Khởi tạo và tải model pyannote (Singleton)"""
     global _pipeline
     if _pipeline is None:
         from pyannote.audio import Pipeline
-        print(f"[*] Đang tải mô hình Diarization '{MODEL_NAME}' từ Hugging Face...")
+        from pyannote.audio.pipelines import VoiceActivityDetection
+        print(f"[*] Đang tải mô hình Speech Segmentation/VAD '{MODEL_NAME}' từ Hugging Face...")
         if not HF_TOKEN:
             raise ValueError("Chưa thiết lập biến môi trường HF_TOKEN trong file .env!")
         
         try:
-            # PyAnnote / HuggingFace phiên bản mới dùng 'token', bản cũ dùng 'use_auth_token'
-            try:
-                _pipeline = Pipeline.from_pretrained(MODEL_NAME, token=HF_TOKEN)
-            except TypeError:
-                _pipeline = Pipeline.from_pretrained(MODEL_NAME, use_auth_token=HF_TOKEN)
+            if "segmentation" in MODEL_NAME.lower():
+                _pipeline = VoiceActivityDetection(segmentation=MODEL_NAME, token=HF_TOKEN)
+                # min_duration_on: bỏ qua tạp âm ngắn dưới 0.1s
+                # min_duration_off: khoảng lặng giữa 2 âm để phân tách câu mới (0.3s)
+                _pipeline.instantiate({"min_duration_on": 0.1, "min_duration_off": 0.3})
+            else:
+                try:
+                    _pipeline = Pipeline.from_pretrained(MODEL_NAME, token=HF_TOKEN)
+                except TypeError:
+                    _pipeline = Pipeline.from_pretrained(MODEL_NAME, use_auth_token=HF_TOKEN)
         except Exception as e:
             raise RuntimeError(
                 f"Lỗi khi tải mô hình PyAnnote '{MODEL_NAME}': {e}. "
@@ -124,6 +134,31 @@ def slice_audio_segment(input_wav: str, start_sec: float, end_sec: float, output
         return False
 
 
+def load_audio_waveform(wav_path: str):
+    """
+    Nạp file WAV thành dictionary {'waveform': tensor (channels, time), 'sample_rate': int}.
+    Khắc phục triệt để lỗi 'torchcodec is not available' trong Docker Linux / PyAnnote mới.
+    """
+    try:
+        import torchaudio
+        waveform, sr = torchaudio.load(wav_path)
+        return {"waveform": waveform, "sample_rate": sr}
+    except Exception:
+        import wave
+        import numpy as np
+        with wave.open(wav_path, "rb") as wf:
+            sr = wf.getframerate()
+            num_channels = wf.getnchannels()
+            num_frames = wf.getnframes()
+            frames = wf.readframes(num_frames)
+            sampwidth = wf.getsampwidth()
+            dtype = np.int16 if sampwidth == 2 else (np.int32 if sampwidth == 4 else np.uint8)
+            audio_np = np.frombuffer(frames, dtype=dtype).astype(np.float32)
+            if sampwidth == 2:
+                audio_np /= 32768.0
+            audio_np = audio_np.reshape(-1, num_channels).T
+            return {"waveform": torch.from_numpy(audio_np), "sample_rate": sr}
+
 def run_diarization(wav_path: str, progress_callback=None) -> dict:
     """
     Chạy suy luận PyAnnote để phân đoạn người nói và tách từng câu.
@@ -137,40 +172,63 @@ def run_diarization(wav_path: str, progress_callback=None) -> dict:
     if progress_callback:
         progress_callback(40, "Đang nạp dữ liệu âm thanh vào mô hình PyAnnote...")
 
-    # Hook tiến độ từ PyAnnote nếu có
+
+    # Hook tiến độ từ PyAnnote để cập nhật từng bước AI
     class CustomProgressHook:
         def __init__(self, callback):
             self.callback = callback
-            self.last_pct = 40
+            self.last_step = None
+            self.last_ratio = 0.0
 
         def __call__(self, step_name, step_artifact, file=None, total=None, completed=None):
             if completed is not None and total is not None and total > 0:
-                # Map từ 40% đến 85%
-                calc_pct = int(40 + (completed / total) * 45)
-                # TỐI ƯU: Chỉ gửi tiến độ mỗi khi tăng ít nhất 5% để tránh spam Backend và mạng
-                if (calc_pct - self.last_pct >= 5) or (completed == total):
-                    self.last_pct = calc_pct
+                ratio = completed / total
+                if step_name != self.last_step:
+                    self.last_step = step_name
+                    self.last_ratio = 0.0
+
+                # Báo log mỗi khi tiến độ bước hiện tại tăng ít nhất 10% hoặc hoàn thành
+                if (ratio - self.last_ratio >= 0.1) or (completed == total):
+                    self.last_ratio = ratio
+                    # Map tổng thể tiến trình:
+                    # Khi chạy VAD/Segmentation thuần: segmentation từ 40% -> 88%
+                    # Khi chạy Diarization đầy đủ: segmentation (40%->65%), embeddings (65%->88%)
+                    if "segmentation" in step_name:
+                        if "segmentation" in MODEL_NAME.lower():
+                            overall_pct = int(40 + ratio * 48)
+                        else:
+                            overall_pct = int(40 + ratio * 25)
+                    elif "embedding" in step_name:
+                        overall_pct = int(65 + ratio * 23)
+                    else:
+                        overall_pct = int(88 + ratio * 2)
+
                     if self.callback:
-                        self.callback(calc_pct, f"Đang phân tích AI bước: {step_name} ({completed}/{total})")
+                        self.callback(overall_pct, f"Đang phân tích AI bước: {step_name} ({completed}/{total})")
 
     hook = CustomProgressHook(progress_callback) if progress_callback else None
+
+
+    # Tải âm thanh dạng waveform dictionary để tương thích 100% không cần torchcodec
+    audio_input = load_audio_waveform(wav_path)
 
     # Tắt gradient để tiết kiệm RAM
     with torch.no_grad():
         if hook:
-            diarization = pipeline(wav_path, hook=hook)
+            diarization = pipeline(audio_input, hook=hook)
         else:
-            diarization = pipeline(wav_path)
+            diarization = pipeline(audio_input)
+
 
     if progress_callback:
-        progress_callback(90, "Đang tổng hợp các phân đoạn câu và người nói...")
+        progress_callback(90, "Đang tổng hợp các phân đoạn câu...")
 
-    # Trích xuất Annotation từ DiarizeOutput hoặc trực tiếp
+    # Trích xuất Annotation từ DiarizeOutput hoặc Annotation thuần
     if hasattr(diarization, "speaker_diarization"):
         annotation = diarization.speaker_diarization
-    elif hasattr(diarization, "itertracks"):
+    elif hasattr(diarization, "get_timeline") or hasattr(diarization, "itertracks"):
         annotation = diarization
-    elif isinstance(diarization, tuple) and len(diarization) > 0 and hasattr(diarization[0], "itertracks"):
+    elif isinstance(diarization, tuple) and len(diarization) > 0 and (hasattr(diarization[0], "itertracks") or hasattr(diarization[0], "get_timeline")):
         annotation = diarization[0]
     else:
         raise ValueError(f"Không nhận diện được định dạng kết quả từ PyAnnote: {type(diarization)}")

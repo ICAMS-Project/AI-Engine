@@ -137,6 +137,7 @@ def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optio
             message=f"Xử lý thất bại: {str(e)}",
             data={"error": str(e)}
         )
+        raise e
     finally:
         # Dọn dẹp an toàn các file tạm
         for p in [video_path, wav_path]:

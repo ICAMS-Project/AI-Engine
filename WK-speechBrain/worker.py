@@ -51,7 +51,13 @@ def process_message(ch, method, properties, body):
         
         # Bước 3: Nếu AI xử lý thành công, báo cáo về NestJS
         if ai_data.get('status') == 'success':
-            patch_url = f"{BACKEND_URL}/voice-samples/{sample_id}/embedding"
+            backend_voice_sample = os.getenv('BACKEND_URL_VOICE_SAMPLE')
+            if backend_voice_sample and "{sample_id}" in backend_voice_sample:
+                patch_url = backend_voice_sample.format(sample_id=sample_id)
+            elif backend_voice_sample:
+                patch_url = f"{backend_voice_sample.rstrip('/')}/{sample_id}/embedding"
+            else:
+                patch_url = f"{BACKEND_URL}/voice-samples/{sample_id}/embedding"
             print(f"[-] Gửi kết quả về: {patch_url}")
             
             nest_res = requests.patch(patch_url, json={"embedding": ai_data['embedding']}, timeout=15)

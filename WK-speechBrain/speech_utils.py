@@ -62,3 +62,165 @@ def get_embedding(audio_path):
         # Dọn dẹp file wav tạm sau khi trích xuất xong
         if is_temp and os.path.exists(wav_path):
             os.remove(wav_path)
+
+
+def download_audio_from_url(url: str, output_path: str, timeout: int = 60):
+    """
+    Tải file âm thanh từ RustFS hoặc bất kỳ HTTP URL nào với streaming để tiết kiệm RAM.
+    """
+    import requests
+    print(f"[-] Đang tải audio từ RustFS: {url}")
+    with requests.get(url, stream=True, timeout=timeout) as res:
+        res.raise_for_status()
+        with open(output_path, "wb") as f:
+            for chunk in res.iter_content(chunk_size=1024 * 512):
+                if chunk:
+                    f.write(chunk)
+    
+    if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
+        raise ValueError(f"File tải về từ {url} bị rỗng hoặc không tồn tại.")
+    print(f"[v] Đã tải xong audio: {output_path} ({os.path.getsize(output_path)} bytes)")
+
+
+def compute_cosine_similarity(vec1, vec2) -> float:
+    """Tính độ tương đồng Cosine giữa 2 vector"""
+    t1 = torch.tensor(vec1, dtype=torch.float32)
+    t2 = torch.tensor(vec2, dtype=torch.float32)
+    if t1.dim() == 1:
+        t1 = t1.unsqueeze(0)
+    if t2.dim() == 1:
+        t2 = t2.unsqueeze(0)
+    sim = torch.nn.functional.cosine_similarity(t1, t2, dim=-1)
+    return float(sim.item())
+
+
+def identify_speaker_from_embedding(segment_embedding: list, speaker_candidates: list, threshold: float = 0.25) -> dict:
+    """
+    So sánh vector của đoạn audio với danh sách vector của các speaker bằng Cosine Similarity.
+    :param segment_embedding: Vector 192 chiều của đoạn audio cần nhận diện
+    :param speaker_candidates: Danh sách candidate (dạng dict hoặc tuple)
+    :param threshold: Ngưỡng tương đồng cosine (mặc định 0.25 cho ECAPA-TDNN)
+    :return: dict gồm best_speaker_id, best_speaker_name, best_score, is_matched, ranking
+    """
+    if not speaker_candidates:
+        raise ValueError("Danh sách vector speaker rỗng, không thể so sánh.")
+
+    target_tensor = torch.tensor(segment_embedding, dtype=torch.float32).unsqueeze(0)  # Shape (1, 192)
+    scored_speakers = []
+
+    for item in speaker_candidates:
+        if isinstance(item, dict):
+            spk_id = item.get("speaker_id")
+            spk_name = item.get("speaker_name") or f"Speaker_{spk_id}"
+            vectors = item.get("vectors", [])
+        elif isinstance(item, (list, tuple)):
+            spk_id = item[0]
+            spk_name = f"Speaker_{spk_id}"
+            vectors = item[1]
+        else:
+            continue
+
+        if not vectors:
+            continue
+        cand_tensor = torch.tensor(vectors, dtype=torch.float32)
+        if cand_tensor.dim() == 1:
+            cand_tensor = cand_tensor.unsqueeze(0)
+        
+        sims = torch.nn.functional.cosine_similarity(target_tensor, cand_tensor, dim=-1)
+        max_sim = float(torch.max(sims).item())
+        scored_speakers.append({
+            "speaker_id": spk_id,
+            "speaker_name": spk_name,
+            "score": round(max_sim, 4)
+        })
+
+    if not scored_speakers:
+        raise ValueError("Không tìm thấy vector speaker hợp lệ nào để so khớp.")
+
+    # Sắp xếp theo thứ tự tương đồng giảm dần
+    scored_speakers.sort(key=lambda x: x["score"], reverse=True)
+
+    best = scored_speakers[0]
+    best_score = best["score"]
+    best_speaker_id = best["speaker_id"]
+    best_speaker_name = best["speaker_name"]
+
+    is_matched = bool(threshold is None or best_score >= threshold)
+
+    return {
+        "best_speaker_id": best_speaker_id,
+        "best_speaker_name": best_speaker_name,
+        "best_score": best_score,
+        "is_matched": is_matched,
+        "ranking": scored_speakers
+    }
+
+
+def send_identification_result_to_backend(segment_id, speaker_id, confidence_score: float, is_matched: bool, full_name: str = None):
+    """
+    Gửi kết quả nhận diện speaker về Backend NestJS:
+    PATCH http://100.93.89.16:8080/audio-segments/{id}
+    Body: {"person": "<fullName của speaker>"}
+    """
+    import requests
+    backend_template = os.getenv(
+        "BACKEND_URL_Identification", 
+        "http://100.93.89.16:8080/audio-segments/{id}"
+    )
+
+    # Loại bỏ đuôi /speaker nếu còn sót lại từ cấu hình cũ
+    if backend_template.endswith("/speaker"):
+        backend_template = backend_template[:-8]
+
+    if "{id}" in backend_template:
+        target_url = backend_template.format(id=segment_id)
+    elif "{segment_id}" in backend_template:
+        target_url = backend_template.format(segment_id=segment_id)
+    else:
+        target_url = f"{backend_template.rstrip('/')}/{segment_id}"
+
+    # Lấy person từ fullName của speaker theo đúng DTO AudioSegmentsController_update
+    person_value = full_name if (is_matched and full_name) else (full_name or "Unknown")
+    payload = {
+        "person": person_value
+    }
+
+    print(f"[-] Đang gửi cập nhật person về: {target_url} | Payload: {payload}")
+
+    # Danh sách các method cần thử (Trong NestJS nếu route là @Put hay @Post mà gọi PATCH thì NestJS trả 404 'Cannot PATCH')
+    methods_to_try = ["PATCH", "PUT", "POST"]
+    last_res = None
+
+    for method in methods_to_try:
+        try:
+            res = requests.request(method, target_url, json=payload, timeout=15)
+            last_res = res
+            if res.status_code in [200, 201, 204]:
+                print(f"[v] Backend ghi nhận thành công qua {method} (HTTP {res.status_code}): {res.text}")
+                return {"success": True, "status_code": res.status_code, "data": res.text, "url": target_url, "method": method}
+            
+            # Nếu gặp 404 kèm "Cannot METHOD", tiếp tục thử method tiếp theo
+            if res.status_code in [404, 405] and f"Cannot {method}" in res.text:
+                continue
+        except Exception as e:
+            print(f"[x] Lỗi thử {method} tới Backend ({target_url}): {e}")
+
+    # Nếu vẫn 404 và target_url chưa có /api/, thử thêm prefix /api/
+    if "/api/" not in target_url:
+        api_url = target_url.replace(":8080/", ":8080/api/")
+        for method in methods_to_try:
+            try:
+                res = requests.request(method, api_url, json=payload, timeout=15)
+                last_res = res
+                if res.status_code in [200, 201, 204]:
+                    print(f"[v] Backend ghi nhận thành công qua {method} {api_url} (HTTP {res.status_code}): {res.text}")
+                    return {"success": True, "status_code": res.status_code, "data": res.text, "url": api_url, "method": method}
+            except Exception:
+                pass
+
+    if last_res is not None:
+        print(f"[!] Backend phản hồi lỗi HTTP {last_res.status_code}: {last_res.text}")
+        return {"success": False, "status_code": last_res.status_code, "data": last_res.text, "url": target_url}
+
+    return {"success": False, "status_code": 500, "error": "Không thể kết nối Backend", "url": target_url}
+
