@@ -1,0 +1,44 @@
+{
+  "success": true,
+  "audioUploadId": 7,
+  "audioUpload": {
+    "id": 7,
+    "durationSeconds": 2171,
+    "processingStatus": "DIARIZING",
+    "uploadedAt": "2026-09-13T05:11:11.383Z"
+  },
+  "speakersCount": 2,
+  "speakers": [
+    {
+      "speakerId": 3,
+      "fullName": "khánh Ly",
+      "email": "khanhly@example.com",
+      "speakerType": "host",
+      "linkedAt": "2026-09-14T00:36:27.040Z",
+      "speaker": {
+        "id": 3,
+        "fullName": "khánh Ly",
+        "email": "khanhly@example.com",
+        "speakerType": "host",
+        "createdAt": "2026-09-13T05:08:33.112Z",
+        "updatedAt": "2026-09-13T05:08:33.112Z"
+      }
+    },
+    {
+      "speakerId": 4,
+      "fullName": "An",
+      "email": "an@example.com",
+      "speakerType": "host",
+      "linkedAt": "2026-09-14T00:36:36.367Z",
+      "speaker": {
+        "id": 4,
+        "fullName": "An",
+        "email": "an@example.com",
+        "speakerType": "host",
+        "createdAt": "2026-09-13T05:09:02.601Z",
+        "updatedAt": "2026-09-13T05:09:02.601Z"
+      }
+    }
+  ],
+  "fullTranscriptText": "[0.03s - 2.16s] khánh Ly: xanh lè sử dụng profige\n[0.03s - 2.16s] khánh Ly: Cho sẵn là sử dụng ProFetch\n[4.64s - 6.71s] khánh Ly: Để hỗ trợ cái à\n[4.64s - 6.71s] khánh Ly: để hỗ trợ cái\n[7.51s - 10.31s] khánh Ly: Vị ph樸 tất tr grossine예요, và Session No叔iiiiiiiiiiiii\n[7.51s - 10.31s] khánh Ly: việc phân tích Trend và Stationality.\n[11.78s - 19.32s] khánh Ly: Ngồi ra nhóm em còn sử dụng thêm cái K-Mins Glutoring để phát hiện ra sự ổng tác nhau thông.\n[11.78s - 19.32s] khánh Ly: Ngoài ra nhóm em còn sử dụng thêm cái K-means cluttering để phát hiện ra sự ủng tác giao thông.\n[26.07s - 37.19s] khánh Ly: Về kế hoạch thực hiện trong vòng 10 tuần thì nhóm em sẽ, tất cả các thành viên đều sẽ tham gia trong tất cả các công việc.\n[26.07s - 37.19s] khánh Ly: Về kế hoạch thực hiện trong vòng 10 tuần thì nhóm em sẽ, tất cả các thành viên đều sẽ tham gia trong tất cả các công việc.\n[41.44s - 45.61s] khánh Ly: Về phần trích giẩm thì nhóm em chỉ tìm được 5 bài báo thôi.\n[41.44s - 45.61s] khánh Ly: Về phần trích giẩm thì nhóm em chỉ tìm được 5 bài báo thôi.\n[48.06s - 50.08s] khánh Ly: Dạ, bà Trần Bình.\n[48.06s - 50.08s] khánh Ly: Dạ, bà Trần Bình.\n[51.03s - 52.16s] khánh Ly: Thầy có góp ý gì?\n[54.54s - 55.26s] An: ờ\n[55.87s - 59.41s] An: Cái tên đề tài của tụi em nãy thì có hỏi đó\n[60.78s - 61.61s] An: Hẹn gặp lại các bạn trong những video tiếp theo.\n[62.35s - 65.54s] An: Không biết là tụi em có hiểu rõ cái tên đề tài chưa?\n[66.64s - 70.6s] An: tại tại có cảm giác như là không biết là 1 là tôi không hiểu rõ 2 là\n[71.16s - 72.96s] An: Cách trình bày của tụi em nó hơi khó hiểu.\n[79.56s - 83.43s] An: Bây giờ cho thầy hỏi lại cái đề tài nãy em nói là phân tích dựa trên...\n[84.32s - 86.06s] An: không gian và thời gian là như thế nào?\n[86.75s - 88.29s] An: Em giải thích cho thầy chỗ này.\n[89.16s - 94.33s] khánh Ly: Dạ thì tụi em có tìm hiểu về cái dataset của Pinomare thì\n[94.89s - 95.98s] khánh Ly: Các em\n[97.43s - 100.71s] khánh Ly: Tích theo một cái vị trí nào đó.\n[101.26s - 107.31s] khánh Ly: sẽ cho drone bay lên và sẽ chọn theo cái thời gian nào đó để xem là\n[108.15s - 111.44s] khánh Ly: mật độ giao thông ở thời điểm đó như thế nào.\n[119.52s - 120.38s] An: Dạ, đúng rồi.\n[120.84s - 124.92s] An: Rồi rồi, bây giờ nè, ý em là bây giờ cho Ron nó sẽ...\n[125.53s - 127.1s] An: ờ...nói cháu\n[127.52s - 128.11s] An: bay đến 1\n[128.53s - 129.65s] An: cái vị trí nào đó đúng không?\n[131.1s - 133.16s] An: Ở một cái thời điểm nào đó đúng không? Dạ\n[134.66s - 135.82s] An: Rồi...\n[136.58s - 140.82s] An: nó... cái input của nó là gì? Dữ liệu mà nó sẽ lấy ra là gì?\n[143.27s - 146.25s] khánh Ly: Nhìn, sẻ, xem gáy.\n[147.64s - 147.94s] An: Cảm ơn các bạn đã theo dõi và hẹn gặp lại.\n[149.36s - 151.3s] khánh Ly: Cái mặt đồ yên không ngọt kinh.\n[152.16s - 153.24s] khánh Ly: Cảm ơn chị.\n[154.22s - 156.16s] An: Xem ở đây là bằng cách là nó chụp hình đúng không?\n[157.46s - 157.88s] An: Bên cạnh.\n[160.44s - 169.84s] An: Xem mật độ giao thông này là chụp hình cái vụ như giờ này đến cái chỗ vòng xoay lăn cha cả đi chẳng hạn.\n[170.33s - 172s] An: Tụi em biết bọn xe lăn cha cả mà đúng không?\n[172.61s - 175.46s] An: Hay là chỗ đường Cộng Hòa là cái đường gọi là...\n[176.12s - 180.44s] An: Người ta có câu là muốn đi nhanh thì đi một mình, mà muốn đi chậm thì đi Công Hoa đó.\n[182.47s - 183.43s] An: Cái chỗ đó là...\n[183.77s - 184.69s] An: mật độ giao thông.\n[185.23s - 188.47s] An: ở những cái giờ buổi sáng và buổi chiều nó rất là đông\n[189.69s - 192.73s] An: Thì bây giờ muốn biết mật độ giao thông đông thì phải có...\n[193.3s - 197.6s] An: camera hoặc là có rong nó sẽ chụp hình hay nó quay hay sao\n[198.55s - 202.9s] An: Chữ liệu mà mình đã đánh giá được là như thế nào thì vẫn chưa rõ ở chỗ này nữa.\n[203.53s - 208.71s] An: Em nói là mật độ nó bay đến cái vị trí đó ở cái thời điểm nào đó để...\n[209.26s - 214.21s] An: để nó xem cái mật độ giao thông là xem mật độ đi là mật độ được thể hiện bằng hình ảnh hay bằng cái gì.\n[216.71s - 217.11s] An: Ờ.\n[220.23s - 221.52s] An: Chưa nói cho mày\n[230.21s - 231.69s] An: Có bạn nào phụ giải thích ra không?\n[232.11s - 233.8s] An: trong nhóm ấy đối với tức là bạn\n[234.26s - 235.15s] An: Một bạn nhớ thích đâu.\n[235.89s - 237.07s] An: Bạn khác có thể tham gia\n[250.57s - 256.29s] khánh Ly: Dạ thì nhóm em sẽ lấy cả những cái hình ảnh ở cái vị trí đó\n[261.26s - 262.91s] An: Rồi lấy hình ảnh ra vị trí đó.\n[265.54s - 268.51s] An: Vậy là nó liên quan tới xử lý hình ảnh rồi đó, phải không?\n[270.2s - 270.55s] khánh Ly: Yeah\n[273.98s - 274.59s] An: Rồi\n[275.48s - 276.46s] An: Bây giờ...\n[279.53s - 281.32s] An: Cái reset\n[282.08s - 285.86s] An: Tức là khi mà nó lấy hình ảnh ở vị trí đó rồi, nó sẽ phân tích và nó cho biết là\n[286.92s - 295.92s] An: Cái mật độ là nó sẽ dự đoán được là sắp tới là cái mật độ nó sẽ tăng hay nó giảm đúng không hay sao?\n[309.2s - 309.52s] An: Alo?\n[311.07s - 311.95s] khánh Ly: Yeah, and then...\n[313.8s - 317.52s] An: Tại em thảo luận với nhau coi, trả lời cho thầy câu hỏi coi.\n[318.83s - 320.2s] An: Nó xem mật độ để làm gì\n[320.81s - 322.9s] An: Nó phân tích rồi nó sẽ dự báo là...\n[323.51s - 329.4s] An: Mật độ sắp tới là nó sẽ tăng lên hoặc là nó giảm đi hay sao?\n[402.69s - 403.04s] An: Alo?\n[405.71s - 407.39s] An: Chúng mình nếu cần thì thôi.\n[412.52s - 416.22s] An: Nếu mà nhóm mình chưa ấy được thì thảo luận đi rồi trả lời sau.\n[418.38s - 421.21s] An: Trả lời trong sáng hôm nay cho hãy.\n[422.67s - 423.02s] khánh Ly: Chào.\n[423.8s - 427.54s] An: Chứ thầy thấy cái đề tài mà thầy có cảm giác như là tụi em không có...\n[428.37s - 430.14s] An: Tụi em chưa có nắm rõ nó hay sao á.\n[431.61s - 432.33s] An: Em hỏi nghe đâu?\n[434.71s - 436.49s] khánh Ly: Dạ, để tụi em nghiên cứu lại.\n[438.85s - 439.66s] An: Ok rồi\n[441.23s - 445.75s] An: Thôi cái đó đi, trả lời cái đó đi rồi thầy sẽ góp ý thêm những cái khác nha\n[450.24s - 454.56s] An: Rồi bây giờ như thế này nè, tụi em nghỉ giao lao một chút đi ha.\n[456.01s - 458.51s] An: Khoảng 9 giờ, 9 giờ 15, 9 giờ 15 đi.\n[459.37s - 461.14s] An: Mình sẽ tiếp tục nha\n[462.22s - 463.11s] An: Có bạn nào\n[464.82s - 469.63s] An: Tại vì ở đây đa số chúng ta sẽ học cái môn kế tiếp cũng là học thầy mà đúng không?\n[470.71s - 471.48s] An: Nghe đúng rồi này\n[472.77s - 473.14s] An: Cảm ơn các bạn đã theo dõi và hẹn gặp lại.\n[474.4s - 477.41s] An: Thì thôi nghỉ lại chỗ này khoảng 30 phút đi.\n[478.18s - 478.89s] An: Dạ, dạ, dạ.\n[478.18s - 478.89s] An: Dạ, dạ, dạ.\n[478.18s - 478.89s] An: Dạ, dạ, dạ."
+}
