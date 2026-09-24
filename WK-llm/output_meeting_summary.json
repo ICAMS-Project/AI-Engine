@@ -3,22 +3,22 @@
   "audioUploadId": 7,
   "meeting_minutes": {
     "audio_upload_id": 7,
-    "generated_at": "2026-09-17T14:56:54.452580+00:00",
-    "title": "Cuộc họp về đề tài phân tích mật độ giao thông dựa trên dữ liệu drone",
+    "generated_at": "2026-09-22T15:00:13.200793+00:00",
+    "title": "Cuộc họp về đề tài phân tích mật độ giao thông bằng drone",
     "participants": "khánh Ly, An",
-    "summary": "Cuộc họp này tập trung vào đề tài phân tích mật độ giao thông dựa trên dữ liệu drone chụp ảnh. khánh Ly đã trình bày về công cụ và phương pháp sử dụng ProFetch và ProFigE, cũng như đề cập đến việc sử dụng K-Mins Glutoring và K-means Cluttering. An đã đưa ra một số câu hỏi về cách thức phân tích dữ liệu và mục đích của việc này. Cuối cuộc họp, nhóm đã quyết định tạm dừng thảo luận để thảo luận nội bộ và nhóm đã được yêu cầu gặp lại vào 9h15 sáng hôm sau.",
-    "key_decisions": "Nhóm đã quyết định tạm dừng thảo luận và gặp lại vào 9h15 sáng hôm sau để thảo luận nội bộ.",
-    "conclusions": "Cuộc họp đã thảo luận về đề tài phân tích mật độ giao thông dựa trên dữ liệu drone chụp ảnh. Các thành viên đã thảo luận về cách thức sử dụng các công cụ và phương pháp, cũng như các câu hỏi về cách thức phân tích dữ liệu và mục đích của việc này. Cuối cùng, nhóm đã quyết định tạm dừng thảo luận và gặp lại vào 9h15 sáng hôm sau để thảo luận nội bộ.",
+    "summary": "Cuộc họp này tập trung vào đề tài phân tích mật độ giao thông bằng drone. khánh Ly đã trình bày về công cụ và phương pháp sử dụng ProFetch và ProFigE. Họ cũng thảo luận về kế hoạch thực hiện trong vòng 10 tuần và tìm kiếm thêm thông tin từ các bài báo. An đã đặt ra các câu hỏi về đề tài, bao gồm cách trình bày và cách phân tích dữ liệu. Cuối cuộc họp, nhóm đã quyết định tạm dừng thảo luận để thảo luận nội bộ về đề tài trong khoảng thời gian 30 phút từ 9:15 sáng nay.",
+    "key_decisions": "Nhóm đã quyết định tạm dừng thảo luận để thảo luận nội bộ về đề tài trong khoảng thời gian 30 phút từ 9:15 sáng nay.",
+    "conclusions": "Kết luận cuộc họp, nhóm đã quyết định tạm dừng thảo luận về đề tài và sẽ tiếp tục thảo luận trong cuộc họp sau. Các thành viên đã thảo luận về cách phân tích dữ liệu và mục đích của việc dự báo mật độ giao thông.",
     "status": "completed"
   },
   "action_items": [
     {
-      "description": "Thảo luận và quyết định nội bộ về đề tài phân tích mật độ giao thông dựa trên dữ liệu drone",
+      "description": "Thảo luận nội bộ về đề tài trong khoảng thời gian 30 phút từ 9:15 sáng nay",
       "start_time": null,
-      "deadline": "9:15 sáng hôm sau",
+      "deadline": "9:15 sáng nay",
       "status": "pending",
-      "created_at": "2026-09-17T14:56:54.452580+00:00",
-      "person_responsible": "Nhóm khánh Ly và An"
+      "created_at": "2026-09-22T15:00:13.200793+00:00",
+      "person_responsible": "Nhóm nghiên cứu"
     }
   ],
   "backend_sync": null

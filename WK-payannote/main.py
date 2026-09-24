@@ -94,7 +94,8 @@ def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optio
                 pass
 
         if upload_id is not None and total_segs > 0:
-            print(f"[*] Bắt đầu cắt và upload {total_segs} file segments lên Backend (audioUploadId={upload_id})...")
+            print(f"[*] Bắt đầu cắt {total_segs} file segments...")
+            segment_items = []
             for idx, seg in enumerate(segments, 1):
                 seg_wav_path = f"temp_seg_{task_id}_{idx}.wav"
                 try:
@@ -105,16 +106,31 @@ def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optio
                         output_segment_wav=seg_wav_path
                     )
                     if ok:
-                        ProgressNotifier.upload_audio_segment(
-                            audio_upload_id=upload_id,
-                            start_time=seg["start"],
-                            end_time=seg["end"],
-                            segment_file_path=seg_wav_path,
-                            confidence_score=0.95
-                        )
+                        segment_items.append({
+                            "file_path": seg_wav_path,
+                            "start_time": seg["start"],
+                            "end_time": seg["end"],
+                            "confidence_score": 0.95
+                        })
+                except Exception as e:
+                    print(f"[!] Lỗi khi cắt segment {idx}: {e}")
+
+            if segment_items:
+                print(f"[*] Đã cắt xong {len(segment_items)}/{total_segs} segments. Đang upload toàn bộ file về BACKEND_URL...")
+                try:
+                    ProgressNotifier.upload_audio_segments(
+                        audio_upload_id=upload_id,
+                        segments_list=segment_items
+                    )
                 finally:
-                    if os.path.exists(seg_wav_path):
-                        os.remove(seg_wav_path)
+                    # Dọn dẹp tất cả file segment tạm
+                    for item in segment_items:
+                        p = item.get("file_path")
+                        if p and os.path.exists(p):
+                            try:
+                                os.remove(p)
+                            except Exception:
+                                pass
 
         # Bước 5: Hoàn tất
         ProgressNotifier.notify(

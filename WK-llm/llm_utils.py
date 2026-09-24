@@ -21,34 +21,90 @@ BACKEND_URL = os.getenv("BACKEND_URL", "http://100.93.89.16:8080/meeting-minutes
 
 
 def clean_transcript(text: str) -> str:
-    """Loại bỏ các dòng lặp liên tiếp do STT sinh ra nếu có và chuẩn hoá văn bản"""
+    """
+    Loại bỏ các dòng lặp liên tiếp, lặp timestamp/nội dung do STT và Diarization sinh ra.
+    Ưu tiên giữ lại dòng có tên người nói xác định thay vì 'Không xác định'.
+    """
     if not text:
         return ""
+    
     lines = text.strip().split("\n")
-    cleaned_lines = []
-    prev_line = ""
+    cleaned_entries = []
+    line_pattern = re.compile(r"^(?:\[([\d\.\s\-s]+)\])?\s*([^:\n]+):\s*(.*)$")
+    
     for line in lines:
         line_s = line.strip()
         if not line_s:
             continue
-        if line_s == prev_line:
-            continue
-        cleaned_lines.append(line_s)
-        prev_line = line_s
-    return "\n".join(cleaned_lines)
+            
+        m = line_pattern.match(line_s)
+        if m:
+            time_str = (m.group(1) or "").strip()
+            speaker = m.group(2).strip()
+            content = m.group(3).strip()
+            
+            if cleaned_entries:
+                prev = cleaned_entries[-1]
+                # Nếu cùng mốc thời gian và cùng nội dung
+                if time_str and prev["time"] == time_str and prev["content"].lower() == content.lower():
+                    # Nếu dòng trước là 'Không xác định' mà dòng này có tên người nói cụ thể -> cập nhật tên
+                    if prev["speaker"].lower() in ["không xác định", "unknown", "khong xac dinh"] and speaker.lower() not in ["không xác định", "unknown", "khong xac dinh"]:
+                        cleaned_entries[-1] = {"time": time_str, "speaker": speaker, "content": content, "raw": f"[{time_str}] {speaker}: {content}"}
+                    continue
+                # Nếu không có time_str nhưng trùng speaker và content hoàn toàn
+                elif not time_str and prev["speaker"] == speaker and prev["content"] == content:
+                    continue
 
-def extract_participants_from_payload(payload: Dict[str, Any]) -> str:
-    """Trích xuất danh sách tên người tham gia từ speakers list hoặc transcript"""
+            cleaned_entries.append({
+                "time": time_str,
+                "speaker": speaker,
+                "content": content,
+                "raw": f"[{time_str}] {speaker}: {content}" if time_str else f"{speaker}: {content}"
+            })
+        else:
+            if not cleaned_entries or cleaned_entries[-1]["raw"] != line_s:
+                cleaned_entries.append({"time": "", "speaker": "", "content": line_s, "raw": line_s})
+
+    return "\n".join(e["raw"] for e in cleaned_entries)
+
+def extract_participants_from_payload(payload: Dict[str, Any], transcript: str = "") -> str:
+    """Trích xuất danh sách tên người tham gia từ speakers list hoặc từ chính nội dung transcript"""
     speakers = payload.get("speakers", [])
     names = []
-    for sp in speakers:
-        if isinstance(sp, dict):
-            name = sp.get("fullName") or sp.get("speaker", {}).get("fullName") or sp.get("name")
-            if name and name not in names:
-                names.append(name)
+    if isinstance(speakers, list):
+        for sp in speakers:
+            if isinstance(sp, dict):
+                name = sp.get("fullName") or sp.get("speaker", {}).get("fullName") or sp.get("name")
+                if name and name.strip() and name.strip() not in names:
+                    names.append(name.strip())
+
+    if not transcript:
+        transcript = (
+            payload.get("fullTranscriptText") or
+            payload.get("full_transcript_text") or
+            payload.get("transcript") or
+            payload.get("text") or
+            ""
+        )
+
+    if transcript:
+        found_speakers = re.findall(r"(?:\[[\d\.\s\-s]+\]\s*)?([^:\n\[\]]+):", transcript)
+        ignored_names = {
+            "không xác định", "khong xac dinh", "unknown", "speaker",
+            "người nói", "nguoi noi", "host", "participant", "ai"
+        }
+        for spk in found_speakers:
+            clean_spk = spk.strip()
+            if not clean_spk or len(clean_spk) > 40:
+                continue
+            if clean_spk.lower() in ignored_names:
+                continue
+            if clean_spk not in names:
+                names.append(clean_spk)
+
     if names:
         return ", ".join(names)
-    return "khánh Ly, An"
+    return "Chưa xác định"
 
 def fetch_meeting_data_from_backend(audio_upload_id: int) -> Dict[str, Any]:
     """Lấy dữ liệu transcript cuộc họp từ Backend NestJS endpoint"""
@@ -113,7 +169,7 @@ def call_openai_compatible(prompt: str, model: str = "gpt-4o-mini") -> str:
 
 def generate_meeting_analysis(audio_upload_id: int, participants: str, transcript: str) -> Dict[str, Any]:
     """
-    Prompt LLM để trích xuất đầy đủ meeting_minutes và action_items theo schema Database trong ảnh:
+    Prompt LLM để trích xuất đầy đủ meeting_minutes và action_items theo schema Database:
     Bảng meeting_minutes: id, audio_upload_id, generated_at, title, participants, summary, key_decisions, conclusions, status
     Bảng action_items: id, meeting_minutes_id, description, start_time, deadline, status, created_at, person_responsible
     """
@@ -130,10 +186,13 @@ def generate_meeting_analysis(audio_upload_id: int, participants: str, transcrip
 \"\"\"
 
 HƯỚNG DẪN PHÂN TÍCH:
-1. Đọc và nắm rõ vai trò các nhân vật (ví dụ: người trình bày báo cáo đề tài, giảng viên/thầy hướng dẫn phản biện góp ý).
-2. Tóm tắt chi tiết diễn biến: nội dung đề tài được báo cáo (công cụ/mô hình sử dụng, kế hoạch, bài báo tham khảo), các câu hỏi/chất vấn của giảng viên (về bản chất dữ liệu drone chụp ảnh hay quay phim, input/output là gì, mục đích đánh giá hay dự báo mật độ giao thông), phản ứng của nhóm và đề nghị tạm dừng nghỉ giải lao 30 phút (đến 9h15) để nhóm thảo luận nội bộ.
-3. Trích xuất các quyết định chính (key_decisions) và kết luận (conclusions).
-4. Trích xuất danh sách các nhiệm vụ cụ thể (action_items) cần thực hiện kèm người chịu trách nhiệm và hạn chót (nếu có nhắc đến, ví dụ sáng nay / 9h15).
+1. Đọc kỹ toàn bộ transcript để nắm rõ chủ đề thực tế của cuộc họp và vai trò của từng người tham gia ({participants}).
+2. Tóm tắt chi tiết, trung thực và khách quan toàn bộ diễn biến cuộc họp theo đúng nội dung transcript (những gì người tham gia đã trình bày, trao đổi, thảo luận, thắc mắc và giải đáp).
+3. Trích xuất các quyết định chính (key_decisions) và kết luận (conclusions) mà các bên đã thống nhất hoặc đưa ra.
+4. Trích xuất danh sách các nhiệm vụ/công việc cần làm (action_items) dựa trên ĐÚNG nội dung thảo luận trong cuộc họp:
+   - Ghi rõ ai chịu trách nhiệm (person_responsible: lấy đúng tên người tham gia phù hợp trong danh sách: {participants}).
+   - Hạn chót (deadline): chỉ ghi nếu trong cuộc họp có đề cập rõ mốc thời gian (nếu không có thì ghi rõ 'Chưa xác định', TUYỆT ĐỐI KHÔNG TỰ BỊA ĐẶT thời gian hay hạn chót nếu không có trong transcript).
+   - Mô tả công việc (description): cụ thể, rõ ràng theo đúng những gì được yêu cầu trong cuộc họp.
 
 YÊU CẦU ĐỊNH DẠNG:
 Trả về DUY NHẤT một đối tượng JSON (không bọc trong markdown hay viết thêm bất kỳ chữ nào bên ngoài) tuân thủ chính xác cấu trúc sau:
@@ -141,7 +200,7 @@ Trả về DUY NHẤT một đối tượng JSON (không bọc trong markdown ha
   "meeting_minutes": {{
     "audio_upload_id": {audio_upload_id},
     "generated_at": "{now_iso}",
-    "title": "Tiêu đề cuộc họp chuyên nghiệp, súc tích",
+    "title": "Tiêu đề cuộc họp chuyên nghiệp, súc tích, phản ánh đúng chủ đề thảo luận",
     "participants": "{participants}",
     "summary": "Tóm tắt chi tiết, mạch lạc toàn bộ nội dung cuộc họp",
     "key_decisions": "Các quyết định chính đã được thống nhất",
@@ -152,7 +211,7 @@ Trả về DUY NHẤT một đối tượng JSON (không bọc trong markdown ha
     {{
       "description": "Mô tả cụ thể nhiệm vụ cần làm",
       "start_time": null,
-      "deadline": "Thời hạn hoàn thành (ví dụ: '9:15 sáng nay' hoặc mốc thời gian cụ thể)",
+      "deadline": "Thời hạn hoàn thành nếu có nhắc đến trong họp, hoặc 'Chưa xác định'",
       "status": "pending",
       "created_at": "{now_iso}",
       "person_responsible": "Họ tên người hoặc nhóm chịu trách nhiệm"
@@ -306,19 +365,38 @@ def process_meeting_json(payload: Dict[str, Any], sync_to_backend: bool = True) 
     if not transcript:
         raise ValueError("Dữ liệu JSON không chứa 'fullTranscriptText' hợp lệ để phân tích!")
 
-    participants = extract_participants_from_payload(payload)
+    participants = extract_participants_from_payload(payload, transcript=transcript)
 
-    print(f"\n{'='*60}")
-    print(f"[*] Bắt đầu phân tích LLM Cuộc Họp | Audio Upload ID: {audio_upload_id}")
+    print(f"\n{'='*65}")
+    print(f"[*] [LLM] NHẬN ĐƯỢC YÊU CẦU PHÂN TÍCH CUỘC HỌP | Audio Upload ID: {audio_upload_id}")
     print(f"[*] Người tham gia: {participants}")
     print(f"[*] Độ dài Transcript: {len(transcript)} ký tự")
-    print(f"{'='*60}")
+    print(f"{'-'*65}")
+    print(f"[📜] NỘI DUNG TRANSCRIPT NHẬN ĐƯỢC:\n")
+    print(transcript.strip())
+    print(f"\n{'='*65}\n")
 
     analysis_result = generate_meeting_analysis(
         audio_upload_id=audio_upload_id,
         participants=participants,
         transcript=transcript
     )
+
+    meeting_min = analysis_result.get("meeting_minutes", {})
+    action_items_list = analysis_result.get("action_items", [])
+
+    print(f"\n{'-'*65}")
+    print(f"[📝] KẾT QUẢ TỔNG HỢP CUỘC HỌP (Audio Upload ID: {audio_upload_id}):")
+    print(f"[*] Tiêu đề: {meeting_min.get('title')}")
+    print(f"[*] Tóm tắt (Summary):\n    {meeting_min.get('summary')}")
+    print(f"[*] Quyết định chính (Key Decisions):\n    {meeting_min.get('key_decisions')}")
+    print(f"[*] Kết luận (Conclusions):\n    {meeting_min.get('conclusions')}")
+    print(f"[*] Danh sách nhiệm vụ ({len(action_items_list)} Action Items):")
+    for idx, act in enumerate(action_items_list, 1):
+        deadline = act.get('deadline') or 'Không rõ'
+        responsible = act.get('person_responsible') or 'Chưa phân công'
+        print(f"    {idx}. [{act.get('status', 'pending')}] {act.get('description')} (Hạn: {deadline} | Người làm: {responsible})")
+    print(f"{'-'*65}\n")
 
     backend_sync_result = None
     if sync_to_backend:
