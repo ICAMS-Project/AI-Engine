@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iCAMS AI Workers — Technical Presentation</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg-primary: #0a0e1a;
+            --bg-card: #131a2e;
+            --bg-code: #0d1220;
+            --text-primary: #f0f4ff;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent-blue: #3b82f6;
+            --accent-purple: #8b5cf6;
+            --accent-cyan: #06b6d4;
+            --accent-emerald: #10b981;
+            --accent-amber: #f59e0b;
+            --accent-rose: #f43f5e;
+            --accent-orange: #f97316;
+            --gradient-hero: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 50%, #06b6d4 100%);
+            --radius: 14px;
+            --radius-sm: 8px;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; overflow: hidden; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* ─── Slides ─── */
+        .slide {
+            position: absolute; inset: 0;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            padding: 50px 70px;
+            opacity: 0; transform: translateX(50px);
+            transition: all 0.45s cubic-bezier(0.4,0,0.2,1);
+            pointer-events: none;
+            overflow-y: auto;
+        }
+        .slide.active { opacity: 1; transform: translateX(0); pointer-events: auto; }
+        .slide.prev { opacity: 0; transform: translateX(-50px); }
+
+        /* ─── Progress ─── */
+        .progress-bar { position: fixed; top: 0; left: 0; height: 3px; background: var(--gradient-hero); transition: width 0.4s; z-index: 100; }
+
+        /* ─── Nav ─── */
+        .nav-bar {
+            position: fixed; bottom: 0; left: 0; right: 0;
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 14px 40px;
+            background: linear-gradient(to top, rgba(10,14,26,0.97), transparent);
+            z-index: 50;
+        }
+        .nav-info { font-size: 12px; color: var(--text-muted); font-weight: 600; letter-spacing: 1px; }
+        .nav-dots { display: flex; gap: 5px; }
+        .nav-dot {
+            width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); opacity: 0.25;
+            cursor: pointer; transition: all 0.3s;
+        }
+        .nav-dot.active { opacity: 1; background: var(--accent-blue); box-shadow: 0 0 8px rgba(59,130,246,0.5); transform: scale(1.4); }
+        .nav-dot:hover { opacity: 0.6; }
+        .nav-buttons { display: flex; gap: 8px; }
+        .nav-btn {
+            background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);
+            color: var(--text-secondary); padding: 7px 18px; border-radius: 7px;
+            cursor: pointer; font-size: 12px; font-weight: 600; font-family: inherit; transition: all 0.2s;
+        }
+        .nav-btn:hover { background: rgba(255,255,255,0.12); color: var(--text-primary); }
+
+        /* ─── Typography ─── */
+        .slide-title { font-size: 36px; font-weight: 800; line-height: 1.2; margin-bottom: 12px; letter-spacing: -0.5px; }
+        .slide-subtitle { font-size: 17px; color: var(--text-secondary); font-weight: 400; margin-bottom: 32px; line-height: 1.6; }
+        .gradient-text { background: var(--gradient-hero); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+        .section-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 3px; margin-bottom: 10px; }
+
+        /* ─── Layout ─── */
+        .full-content { width: 100%; max-width: 1200px; text-align: left; }
+        .full-content .slide-title, .full-content .slide-subtitle { text-align: center; }
+
+        .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; width: 100%; max-width: 1200px; align-items: start; }
+
+        .cards-grid { display: grid; gap: 16px; width: 100%; max-width: 1200px; }
+        .cards-grid.cols-2 { grid-template-columns: 1fr 1fr; }
+        .cards-grid.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+        .cards-grid.cols-4 { grid-template-columns: 1fr 1fr 1fr 1fr; }
+
+        /* ─── Cards ─── */
+        .card {
+            background: var(--bg-card); border: 1px solid rgba(255,255,255,0.05);
+            border-radius: var(--radius); padding: 22px; transition: all 0.3s;
+        }
+        .card:hover { border-color: rgba(255,255,255,0.1); transform: translateY(-1px); }
+        .card-icon { width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 20px; margin-bottom: 12px; }
+        .card-title { font-size: 16px; font-weight: 700; margin-bottom: 8px; }
+        .card-desc { font-size: 13px; color: var(--text-secondary); line-height: 1.7; }
+
+        /* ─── Worker Header ─── */
+        .worker-header { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+        .worker-icon-lg { width: 56px; height: 56px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 28px; }
+        .worker-name { font-size: 28px; font-weight: 800; }
+        .worker-port { font-size: 12px; font-family: 'JetBrains Mono', monospace; color: var(--text-muted); background: rgba(255,255,255,0.04); padding: 3px 10px; border-radius: 5px; margin-top: 2px; display: inline-block; }
+
+        .tech-stack { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 16px; }
+        .tech-badge { font-size: 11px; font-weight: 600; padding: 4px 12px; border-radius: 100px; border: 1px solid; }
+
+        /* ─── Info Block ─── */
+        .info-block { background: var(--bg-card); border: 1px solid rgba(255,255,255,0.05); border-radius: var(--radius-sm); padding: 18px; margin-bottom: 12px; }
+        .info-block:last-child { margin-bottom: 0; }
+        .info-block-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text-muted); margin-bottom: 10px; }
+        .info-block-content { font-size: 13px; line-height: 1.8; color: var(--text-secondary); }
+
+        /* ─── Pipeline Steps ─── */
+        .pipeline-steps { display: flex; flex-direction: column; gap: 1px; }
+        .pipeline-step { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 8px; transition: background 0.2s; }
+        .pipeline-step:hover { background: rgba(255,255,255,0.03); }
+        .step-num { width: 24px; height: 24px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; flex-shrink: 0; }
+        .step-title { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+        .step-desc { font-size: 11.5px; color: var(--text-muted); line-height: 1.5; }
+
+        /* ─── Code Block ─── */
+        .code-block {
+            background: var(--bg-code); border: 1px solid rgba(255,255,255,0.06);
+            border-radius: var(--radius-sm); padding: 16px 18px;
+            font-family: 'JetBrains Mono', monospace; font-size: 11.5px;
+            line-height: 1.8; color: var(--text-secondary); overflow-x: auto;
+            margin-top: 8px;
+        }
+        .code-block .comment { color: var(--text-muted); }
+        .code-block .key { color: var(--accent-cyan); }
+        .code-block .val { color: var(--accent-amber); }
+        .code-block .str { color: var(--accent-emerald); }
+        .code-block .fn { color: var(--accent-purple); }
+
+        .code-inline {
+            font-family: 'JetBrains Mono', monospace; font-size: 11px;
+            background: rgba(255,255,255,0.06); padding: 2px 7px; border-radius: 4px;
+            color: var(--accent-cyan);
+        }
+
+        /* ─── Table ─── */
+        .data-table { width: 100%; border-collapse: separate; border-spacing: 0; }
+        .data-table th {
+            background: rgba(59,130,246,0.08); padding: 12px 16px; text-align: left;
+            font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px;
+            color: var(--accent-blue); border-bottom: 1px solid rgba(59,130,246,0.15);
+        }
+        .data-table th:first-child { border-radius: 10px 0 0 0; }
+        .data-table th:last-child { border-radius: 0 10px 0 0; }
+        .data-table td {
+            padding: 11px 16px; font-size: 12.5px;
+            border-bottom: 1px solid rgba(255,255,255,0.03);
+            color: var(--text-secondary); vertical-align: top;
+        }
+        .data-table tr:hover td { background: rgba(255,255,255,0.015); }
+        .data-table code { font-family: 'JetBrains Mono', monospace; font-size: 11px; background: rgba(255,255,255,0.05); padding: 2px 6px; border-radius: 4px; color: var(--accent-cyan); }
+
+        /* ─── Flow ─── */
+        .flow-row { display: flex; align-items: center; gap: 0; justify-content: center; margin: 16px 0; flex-wrap: wrap; }
+        .flow-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 12px; min-width: 110px; text-align: center; }
+        .flow-icon { width: 44px; height: 44px; border-radius: 11px; display: flex; align-items: center; justify-content: center; font-size: 22px; }
+        .flow-label { font-size: 12px; font-weight: 600; }
+        .flow-sub { font-size: 10px; color: var(--text-muted); }
+        .flow-arrow { font-size: 18px; color: var(--text-muted); flex-shrink: 0; padding: 0 2px; }
+        .flow-parallel-box {
+            display: flex; flex-direction: column; gap: 8px; align-items: center; padding: 12px;
+            border: 1px dashed rgba(255,255,255,0.1); border-radius: var(--radius); position: relative;
+        }
+        .flow-parallel-tag { position: absolute; top: -9px; background: var(--bg-primary); padding: 0 8px; font-size: 10px; color: var(--accent-amber); font-weight: 700; text-transform: uppercase; letter-spacing: 1px; }
+
+        /* ─── Highlight ─── */
+        .highlight-box {
+            background: linear-gradient(135deg, rgba(59,130,246,0.06), rgba(139,92,246,0.06));
+            border: 1px solid rgba(59,130,246,0.15); border-radius: var(--radius);
+            padding: 18px 24px; width: 100%; margin-top: 16px;
+        }
+
+        /* ─── IO Box ─── */
+        .io-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: stretch; width: 100%; }
+        .io-box { background: var(--bg-card); border: 1px solid rgba(255,255,255,0.05); border-radius: var(--radius-sm); padding: 16px; }
+        .io-box-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 8px; }
+        .io-arrow { display: flex; align-items: center; justify-content: center; font-size: 28px; color: var(--text-muted); }
+
+        .flow-img-wrap { display: flex; align-items: center; justify-content: center; height: 100%; }
+        .flow-img { max-height: 78vh; width: auto; max-width: 100%; border-radius: var(--radius); border: 1px solid rgba(255,255,255,0.06); box-shadow: 0 4px 40px rgba(0,0,0,0.4); }
+
+        /* ─── Minilist ─── */
+        .mini-list { list-style: none; padding: 0; }
+        .mini-list li { position: relative; padding: 4px 0 4px 16px; font-size: 12.5px; line-height: 1.6; }
+        .mini-list li::before { content: '▸'; position: absolute; left: 0; font-weight: bold; }
+        .mini-list.purple li::before { color: var(--accent-purple); }
+        .mini-list.blue li::before { color: var(--accent-blue); }
+        .mini-list.cyan li::before { color: var(--accent-cyan); }
+        .mini-list.amber li::before { color: var(--accent-amber); }
+        .mini-list.emerald li::before { color: var(--accent-emerald); }
+
+        /* ─── Colors ─── */
+        .bg-purple { background: rgba(139,92,246,0.15); }
+        .bg-blue { background: rgba(59,130,246,0.15); }
+        .bg-cyan { background: rgba(6,182,212,0.15); }
+        .bg-amber { background: rgba(245,158,11,0.15); }
+        .bg-emerald { background: rgba(16,185,129,0.15); }
+        .bg-rose { background: rgba(244,63,94,0.15); }
+        .bg-orange { background: rgba(249,115,22,0.15); }
+        .border-purple { border-color: rgba(139,92,246,0.3); color: var(--accent-purple); }
+        .border-blue { border-color: rgba(59,130,246,0.3); color: var(--accent-blue); }
+        .border-cyan { border-color: rgba(6,182,212,0.3); color: var(--accent-cyan); }
+        .border-amber { border-color: rgba(245,158,11,0.3); color: var(--accent-amber); }
+        .border-emerald { border-color: rgba(16,185,129,0.3); color: var(--accent-emerald); }
+        .border-rose { border-color: rgba(244,63,94,0.3); color: var(--accent-rose); }
+        .text-purple { color: var(--accent-purple); }
+        .text-blue { color: var(--accent-blue); }
+        .text-cyan { color: var(--accent-cyan); }
+        .text-amber { color: var(--accent-amber); }
+        .text-emerald { color: var(--accent-emerald); }
+        .text-rose { color: var(--accent-rose); }
+
+        /* ─── Anim ─── */
+        .slide.active .anim { animation: fadeUp 0.45s ease forwards; }
+        .slide.active .d1 { animation-delay: .08s; }
+        .slide.active .d2 { animation-delay: .16s; }
+        .slide.active .d3 { animation-delay: .24s; }
+        .slide.active .d4 { animation-delay: .32s; }
+        .anim { opacity: 0; transform: translateY(16px); }
+        @keyframes fadeUp { to { opacity: 1; transform: translateY(0); } }
+
+        .bg-glow { position: absolute; width: 400px; height: 400px; border-radius: 50%; filter: blur(140px); opacity: 0.06; pointer-events: none; }
+        .bg-glow.tr { top: -180px; right: -180px; background: var(--accent-blue); }
+        .bg-glow.bl { bottom: -180px; left: -180px; background: var(--accent-purple); }
+
+        .kbd-hint { position: fixed; bottom: 52px; right: 40px; font-size: 10px; color: var(--text-muted); opacity: 0.4; z-index: 50; }
+        kbd { background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.1); border-radius: 3px; padding: 1px 5px; font-family: 'JetBrains Mono', monospace; font-size: 10px; }
+
+        @media (max-width: 1024px) {
+            .slide { padding: 30px; }
+            .two-col { grid-template-columns: 1fr; }
+            .cards-grid.cols-4 { grid-template-columns: 1fr 1fr; }
+            .io-row { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="progress-bar" id="progressBar"></div>
+
+    <!-- ══════════════ SLIDE 1: TITLE ══════════════ -->
+    <div class="slide active" data-slide="0">
+        <div class="bg-glow tr"></div>
+        <div class="bg-glow bl"></div>
+        <div style="text-align:center; max-width:900px;">
+            <div class="anim" style="display:inline-flex;align-items:center;gap:8px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.2);padding:7px 18px;border-radius:100px;font-size:12px;font-weight:600;color:var(--accent-blue);margin-bottom:28px;">
+                🤖 iCAMS — Intelligent Conference Audio Management System
+            </div>
+            <h1 class="slide-title anim d1" style="font-size:50px;">
+                <span class="gradient-text">4 AI Workers</span><br>
+                <span style="font-size:28px;font-weight:500;color:var(--text-secondary);">Chi tiết kỹ thuật & quy trình xử lý</span>
+            </h1>
+            <div style="display:flex;gap:16px;margin-top:40px;justify-content:center;flex-wrap:wrap;" class="anim d2">
+                <div style="display:flex;align-items:center;gap:10px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;">
+                    <div class="bg-purple" style="width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px;">🎵</div>
+                    WK-payannote
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;">
+                    <div class="bg-blue" style="width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px;">🔊</div>
+                    WK-speechBrain
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;">
+                    <div class="bg-cyan" style="width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px;">📝</div>
+                    WK-stt
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:12px 20px;border-radius:10px;font-size:13px;font-weight:600;">
+                    <div class="bg-amber" style="width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:17px;">🧠</div>
+                    WK-llm
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 2: PIPELINE OVERVIEW ══════════════ -->
+    <div class="slide" data-slide="1">
+        <div class="full-content">
+            <div class="section-label text-blue anim">Pipeline tổng quan</div>
+            <h2 class="slide-title anim d1">Luồng xử lý <span class="gradient-text">End-to-End</span></h2>
+            <p class="slide-subtitle anim d2">Video cuộc họp → 4 workers xử lý tuần tự & song song → Biên bản hoàn chỉnh</p>
+
+            <div class="flow-row anim d2">
+                <div class="flow-box">
+                    <div class="flow-icon bg-emerald">📤</div>
+                    <div class="flow-label">Backend</div>
+                    <div class="flow-sub">Upload video</div>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-box">
+                    <div class="flow-icon bg-orange">📨</div>
+                    <div class="flow-label">RabbitMQ</div>
+                    <div class="flow-sub">4 Queues</div>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-box">
+                    <div class="flow-icon bg-purple">🎵</div>
+                    <div class="flow-label text-purple">WK-payannote</div>
+                    <div class="flow-sub">Tách câu</div>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-parallel-box">
+                    <div class="flow-parallel-tag">Chạy song song</div>
+                    <div class="flow-box" style="padding:6px;">
+                        <div class="flow-icon bg-blue" style="width:36px;height:36px;font-size:18px;">🔊</div>
+                        <div class="flow-label text-blue" style="font-size:11px;">WK-speechBrain</div>
+                        <div class="flow-sub">Nhận diện speaker</div>
+                    </div>
+                    <div class="flow-box" style="padding:6px;">
+                        <div class="flow-icon bg-cyan" style="width:36px;height:36px;font-size:18px;">📝</div>
+                        <div class="flow-label text-cyan" style="font-size:11px;">WK-stt</div>
+                        <div class="flow-sub">Phiên âm text</div>
+                    </div>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-box">
+                    <div class="flow-icon bg-amber">🧠</div>
+                    <div class="flow-label text-amber">WK-llm</div>
+                    <div class="flow-sub">Tổng hợp</div>
+                </div>
+                <div class="flow-arrow">→</div>
+                <div class="flow-box">
+                    <div class="flow-icon bg-emerald">✅</div>
+                    <div class="flow-label">Biên bản</div>
+                    <div class="flow-sub">+ Action Items</div>
+                </div>
+            </div>
+
+            <div class="cards-grid cols-4 anim d3" style="margin-top:20px;">
+                <div class="card" style="border-top:2px solid var(--accent-purple);padding:16px;">
+                    <div style="font-size:11px;font-weight:700;color:var(--accent-purple);margin-bottom:6px;">BƯỚC 1</div>
+                    <div style="font-size:13px;font-weight:600;">Diarization</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Video → WAV → Cắt segments theo khoảng lặng</div>
+                </div>
+                <div class="card" style="border-top:2px solid var(--accent-blue);padding:16px;">
+                    <div style="font-size:11px;font-weight:700;color:var(--accent-blue);margin-bottom:6px;">BƯỚC 2A</div>
+                    <div style="font-size:13px;font-weight:600;">Speaker ID</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Embedding 192D → Cosine Similarity → Ai nói câu nào</div>
+                </div>
+                <div class="card" style="border-top:2px solid var(--accent-cyan);padding:16px;">
+                    <div style="font-size:11px;font-weight:700;color:var(--accent-cyan);margin-bottom:6px;">BƯỚC 2B</div>
+                    <div style="font-size:13px;font-weight:600;">Speech-To-Text</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Audio segment → Whisper → Văn bản tiếng Việt</div>
+                </div>
+                <div class="card" style="border-top:2px solid var(--accent-amber);padding:16px;">
+                    <div style="font-size:11px;font-weight:700;color:var(--accent-amber);margin-bottom:6px;">BƯỚC 3</div>
+                    <div style="font-size:13px;font-weight:600;">LLM Summarize</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">Full transcript → Ollama → Biên bản + Action Items</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 3: WK-PAYANNOTE — Overview ══════════════ -->
+    <div class="slide" data-slide="2">
+        <div class="two-col">
+            <div class="anim">
+                <div class="section-label text-purple">Worker #1</div>
+                <div class="worker-header">
+                    <div class="worker-icon-lg bg-purple">🎵</div>
+                    <div>
+                        <div class="worker-name text-purple">WK-payannote</div>
+                        <div class="worker-port">Port :8008 · Queue: diarization-audio</div>
+                    </div>
+                </div>
+                <div class="tech-stack">
+                    <span class="tech-badge border-purple">PyAnnote 3.0</span>
+                    <span class="tech-badge border-blue">FastAPI</span>
+                    <span class="tech-badge border-cyan">FFmpeg</span>
+                    <span class="tech-badge border-emerald">PyTorch</span>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">📋 Nhiệm vụ</div>
+                    <div class="info-block-content">
+                        Nhận video/audio cuộc họp → phân tách thành từng đoạn câu nói (segments) dựa trên <strong>Voice Activity Detection</strong>. Cắt mỗi segment thành file WAV riêng và upload toàn bộ về Backend.
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">🔧 AI Model Config</div>
+                    <div class="info-block-content">
+                        <strong>Model:</strong> <span class="code-inline">pyannote/segmentation-3.0</span><br>
+                        <strong>Params:</strong> min_duration_on=0.1s, min_duration_off=0.3s<br>
+                        <strong>Audio:</strong> WAV 16kHz Mono PCM 16-bit<br>
+                        <strong>Device:</strong> CUDA → MPS (Apple Silicon) → CPU<br>
+                        <strong>Lọc tạp âm:</strong> Bỏ segment &lt; 0.3 giây
+                    </div>
+                </div>
+            </div>
+            <div class="anim d2 flow-img-wrap">
+                <img src="docs/wk_payannote_flow.jpg" alt="WK-payannote Flow" class="flow-img">
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 4: WK-PAYANNOTE — I/O & Code ══════════════ -->
+    <div class="slide" data-slide="3">
+        <div class="full-content">
+            <div class="section-label text-purple anim">WK-payannote — Input / Output</div>
+            <h2 class="slide-title anim d1" style="font-size:28px;">Dữ liệu vào & kết quả ra <span class="text-purple">chi tiết</span></h2>
+
+            <div class="io-row anim d2" style="margin-top:20px;">
+                <div class="io-box" style="border-left:3px solid var(--accent-purple);">
+                    <div class="io-box-title text-purple">📥 Input — RabbitMQ Message</div>
+                    <div class="code-block">
+<span class="comment">// Queue: diarization-audio</span>
+{
+  <span class="key">"audioUploadId"</span>: <span class="val">42</span>,
+  <span class="key">"file_url"</span>: <span class="str">"http://rustfs/meeting.mp4"</span>,
+  <span class="key">"task_id"</span>: <span class="str">"42"</span>
+}
+                    </div>
+                </div>
+                <div class="io-arrow">→</div>
+                <div class="io-box" style="border-left:3px solid var(--accent-emerald);">
+                    <div class="io-box-title text-emerald">📤 Output — Upload về Backend</div>
+                    <div class="code-block">
+<span class="comment">// POST /audio-segments/upload-segments</span>
+{
+  <span class="key">"audioUploadId"</span>: <span class="val">42</span>,
+  <span class="key">"segments"</span>: [
+    {
+      <span class="key">"file"</span>: <span class="str">"segment_1.wav"</span>,
+      <span class="key">"start_time"</span>: <span class="val">0.52</span>,
+      <span class="key">"end_time"</span>: <span class="val">3.87</span>,
+      <span class="key">"confidence_score"</span>: <span class="val">0.95</span>
+    }
+  ]
+}
+                    </div>
+                </div>
+            </div>
+
+            <div class="cards-grid cols-2 anim d3" style="margin-top:16px;">
+                <div class="info-block">
+                    <div class="info-block-title">🌐 API Endpoints</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list purple">
+                            <li><span class="code-inline">POST /diarize/process</span> — Upload file + chạy background (202)</li>
+                            <li><span class="code-inline">POST /diarize/sync</span> — Upload + đợi kết quả (test)</li>
+                            <li><span class="code-inline">GET /health</span> — Service health + device info</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">🛡️ Cơ chế bảo vệ</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list purple">
+                            <li>Singleton model — chỉ load PyAnnote 1 lần</li>
+                            <li>Thread riêng cho AI, main thread giữ RabbitMQ heartbeat</li>
+                            <li><span class="code-inline">try/finally</span> dọn file tạm (video + wav + segments)</li>
+                            <li>Lỗi → NACK (requeue=False) tránh kẹt queue</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 5: WK-SPEECHBRAIN — Overview ══════════════ -->
+    <div class="slide" data-slide="4">
+        <div class="two-col">
+            <div class="anim">
+                <div class="section-label text-blue">Worker #2</div>
+                <div class="worker-header">
+                    <div class="worker-icon-lg bg-blue">🔊</div>
+                    <div>
+                        <div class="worker-name text-blue">WK-speechBrain</div>
+                        <div class="worker-port">Port :8000 · Queue: embedding-audio</div>
+                    </div>
+                </div>
+                <div class="tech-stack">
+                    <span class="tech-badge border-blue">SpeechBrain</span>
+                    <span class="tech-badge border-purple">ECAPA-TDNN</span>
+                    <span class="tech-badge border-cyan">Cosine Similarity</span>
+                    <span class="tech-badge border-emerald">PyTorch</span>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">📋 Nhiệm vụ</div>
+                    <div class="info-block-content">
+                        Nhận diện <strong>ai nói câu nào</strong>. Trích xuất <strong>voice embedding vector 192 chiều</strong> từ audio segment, so khớp với danh sách speakers đã đăng ký bằng <strong>Cosine Similarity</strong>. Trả về tên người nói + confidence score.
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">🧬 ECAPA-TDNN Model</div>
+                    <div class="info-block-content">
+                        <strong>Tên đầy đủ:</strong> Emphasized Channel Attention, Propagation and Aggregation — Time Delay Neural Network<br>
+                        <strong>Pre-trained:</strong> <span class="code-inline">spkrec-ecapa-voxceleb</span><br>
+                        <strong>Output:</strong> Vector <strong>192 chiều</strong> (voice fingerprint duy nhất)<br>
+                        <strong>Threshold mặc định:</strong> cosine ≥ <strong>0.25</strong> → matched<br>
+                        <strong>Chế độ:</strong> <span class="code-inline">encoder.mods.eval()</span> — chỉ inference
+                    </div>
+                </div>
+            </div>
+            <div class="anim d2 flow-img-wrap">
+                <img src="docs/wk_speechbrain_flow.jpg" alt="WK-speechBrain Flow" class="flow-img">
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 6: WK-SPEECHBRAIN — I/O ══════════════ -->
+    <div class="slide" data-slide="5">
+        <div class="full-content">
+            <div class="section-label text-blue anim">WK-speechBrain — Input / Output</div>
+            <h2 class="slide-title anim d1" style="font-size:28px;">Dữ liệu vào & kết quả ra <span class="text-blue">chi tiết</span></h2>
+
+            <div class="io-row anim d2" style="margin-top:20px;">
+                <div class="io-box" style="border-left:3px solid var(--accent-blue);">
+                    <div class="io-box-title text-blue">📥 Input — RabbitMQ / REST</div>
+                    <div class="code-block">
+{
+  <span class="key">"audioSegmentId"</span>: <span class="val">101</span>,
+  <span class="key">"audioSegment"</span>: {
+    <span class="key">"id"</span>: <span class="val">101</span>,
+    <span class="key">"url"</span>: <span class="str">"http://rustfs/seg_1.wav"</span>
+  },
+  <span class="key">"speakers"</span>: [
+    {
+      <span class="key">"speakerId"</span>: <span class="val">5</span>,
+      <span class="key">"speaker"</span>: {
+        <span class="key">"fullName"</span>: <span class="str">"Nguyễn Văn A"</span>,
+        <span class="key">"voiceSamples"</span>: [
+          { <span class="key">"embedding"</span>: [<span class="val">0.12, -0.34, ...</span>] }
+        ]
+      }
+    }
+  ],
+  <span class="key">"threshold"</span>: <span class="val">0.25</span>
+}
+                    </div>
+                </div>
+                <div class="io-arrow">→</div>
+                <div class="io-box" style="border-left:3px solid var(--accent-emerald);">
+                    <div class="io-box-title text-emerald">📤 Output — Callback Backend</div>
+                    <div class="code-block">
+<span class="comment">// PATCH /audio-segments/101</span>
+{ <span class="key">"person"</span>: <span class="str">"Nguyễn Văn A"</span> }
+
+<span class="comment">// REST API Response:</span>
+{
+  <span class="key">"status"</span>: <span class="str">"success"</span>,
+  <span class="key">"segment_id"</span>: <span class="val">101</span>,
+  <span class="key">"speaker_id"</span>: <span class="val">5</span>,
+  <span class="key">"fullName"</span>: <span class="str">"Nguyễn Văn A"</span>,
+  <span class="key">"confidence_score"</span>: <span class="val">0.8742</span>,
+  <span class="key">"is_matched"</span>: <span class="val">true</span>,
+  <span class="key">"ranking"</span>: [
+    {<span class="key">"speaker_id"</span>:<span class="val">5</span>, <span class="key">"score"</span>:<span class="val">0.87</span>},
+    {<span class="key">"speaker_id"</span>:<span class="val">3</span>, <span class="key">"score"</span>:<span class="val">0.21</span>}
+  ]
+}
+                    </div>
+                </div>
+            </div>
+
+            <div class="cards-grid cols-2 anim d3" style="margin-top:16px;">
+                <div class="info-block">
+                    <div class="info-block-title">🌐 API Endpoints</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list blue">
+                            <li><span class="code-inline">POST /extract-embedding</span> — Upload file → trả embedding 192D</li>
+                            <li><span class="code-inline">POST /audio-segments/identify</span> — JSON payload → nhận diện speaker</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">📊 Cosine Similarity</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list blue">
+                            <li>Mỗi speaker có thể có <strong>nhiều voiceSamples</strong> → lấy <strong>max score</strong></li>
+                            <li>Ranking toàn bộ speakers theo score giảm dần</li>
+                            <li>Hỗ trợ cả dict và list format cho speaker_vectors</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 7: WK-STT — Overview ══════════════ -->
+    <div class="slide" data-slide="6">
+        <div class="two-col">
+            <div class="anim">
+                <div class="section-label text-cyan">Worker #3</div>
+                <div class="worker-header">
+                    <div class="worker-icon-lg bg-cyan">📝</div>
+                    <div>
+                        <div class="worker-name text-cyan">WK-stt</div>
+                        <div class="worker-port">Port :8088 · Queue: stt-audio</div>
+                    </div>
+                </div>
+                <div class="tech-stack">
+                    <span class="tech-badge border-cyan">OpenAI Whisper</span>
+                    <span class="tech-badge border-purple">Large Model</span>
+                    <span class="tech-badge border-blue">FastAPI</span>
+                    <span class="tech-badge border-emerald">FFmpeg</span>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">📋 Nhiệm vụ</div>
+                    <div class="info-block-content">
+                        Phiên âm tự động (Speech-To-Text) từng đoạn audio segment thành <strong>văn bản tiếng Việt</strong>. Dùng model <strong>OpenAI Whisper large</strong> — model lớn nhất để đạt độ chính xác cao nhất cho tiếng Việt.
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">🔧 Whisper Config</div>
+                    <div class="info-block-content">
+                        <strong>Model:</strong> <span class="code-inline">whisper large</span><br>
+                        <strong>Language:</strong> <span class="code-inline">vi</span> (tiếng Việt)<br>
+                        <strong>FP16:</strong> Bật khi CUDA/MPS, tắt khi CPU<br>
+                        <strong>Device:</strong> MPS → CUDA → CPU (tự động)<br>
+                        <strong>Verbose:</strong> False (chạy im lặng)<br>
+                        <strong>Preload:</strong> Model load sẵn khi service khởi động
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">🌐 API Endpoints</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list cyan">
+                            <li><span class="code-inline">POST /transcribe</span> — Phiên âm từ URL (JSON)</li>
+                            <li><span class="code-inline">POST /audio-segments/transcribe</span> — Format NestJS</li>
+                            <li><span class="code-inline">POST /transcribe-file</span> — Upload file trực tiếp</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            <div class="anim d2 flow-img-wrap">
+                <img src="docs/wk_stt_flow.jpg" alt="WK-stt Flow" class="flow-img">
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 8: WK-STT — I/O ══════════════ -->
+    <div class="slide" data-slide="7">
+        <div class="full-content">
+            <div class="section-label text-cyan anim">WK-stt — Input / Output</div>
+            <h2 class="slide-title anim d1" style="font-size:28px;">Dữ liệu vào & kết quả ra <span class="text-cyan">chi tiết</span></h2>
+
+            <div class="io-row anim d2" style="margin-top:20px;">
+                <div class="io-box" style="border-left:3px solid var(--accent-cyan);">
+                    <div class="io-box-title text-cyan">📥 Input — RabbitMQ Message</div>
+                    <div class="code-block">
+<span class="comment">// Queue: stt-audio</span>
+{
+  <span class="key">"audioSegmentId"</span>: <span class="val">101</span>,
+  <span class="key">"audioSegment"</span>: {
+    <span class="key">"id"</span>: <span class="val">101</span>,
+    <span class="key">"url"</span>: <span class="str">"http://rustfs/seg_1.wav"</span>
+  },
+  <span class="key">"language"</span>: <span class="str">"vi"</span>
+}
+                    </div>
+                </div>
+                <div class="io-arrow">→</div>
+                <div class="io-box" style="border-left:3px solid var(--accent-emerald);">
+                    <div class="io-box-title text-emerald">📤 Output — Callback Backend</div>
+                    <div class="code-block">
+<span class="comment">// POST /transcripts/stt-callback</span>
+{
+  <span class="key">"audio-segment-id"</span>: <span class="val">101</span>,
+  <span class="key">"transcript-text"</span>: <span class="str">"Xin chào, hôm nay chúng ta sẽ thảo luận về..."</span>,
+  <span class="key">"audio_segment_id"</span>: <span class="val">101</span>,
+  <span class="key">"transcript_text"</span>: <span class="str">"Xin chào, hôm nay..."</span>
+}
+
+<span class="comment">// REST API Response:</span>
+{
+  <span class="key">"status"</span>: <span class="str">"success"</span>,
+  <span class="key">"text"</span>: <span class="str">"Xin chào, hôm nay..."</span>,
+  <span class="key">"language"</span>: <span class="str">"vi"</span>,
+  <span class="key">"segments"</span>: [
+    {<span class="key">"start"</span>:<span class="val">0.0</span>, <span class="key">"end"</span>:<span class="val">2.5</span>, <span class="key">"text"</span>:<span class="str">"Xin chào"</span>}
+  ]
+}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 9: WK-LLM — Overview ══════════════ -->
+    <div class="slide" data-slide="8">
+        <div class="two-col">
+            <div class="anim">
+                <div class="section-label text-amber">Worker #4</div>
+                <div class="worker-header">
+                    <div class="worker-icon-lg bg-amber">🧠</div>
+                    <div>
+                        <div class="worker-name text-amber">WK-llm</div>
+                        <div class="worker-port">Port :8888 · Queue: processing-transcription</div>
+                    </div>
+                </div>
+                <div class="tech-stack">
+                    <span class="tech-badge border-amber">Ollama</span>
+                    <span class="tech-badge border-purple">Qwen 2.5 3B</span>
+                    <span class="tech-badge border-blue">FastAPI</span>
+                    <span class="tech-badge border-emerald">OpenAI Compatible</span>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">📋 Nhiệm vụ</div>
+                    <div class="info-block-content">
+                        Nhận toàn bộ transcript cuộc họp (người nói + văn bản), dùng LLM phân tích để tạo ra:<br>
+                        • <strong>Meeting Minutes</strong> — tiêu đề, tóm tắt, quyết định chính, kết luận<br>
+                        • <strong>Action Items</strong> — nhiệm vụ, người phụ trách, deadline, trạng thái
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">🤖 LLM Config</div>
+                    <div class="info-block-content">
+                        <strong>Provider:</strong> Ollama (local) — fallback OpenAI<br>
+                        <strong>Model:</strong> <span class="code-inline">qwen2.5:3b</span><br>
+                        <strong>Fallback chain:</strong> qwen2.5:3b → llama3.2:3b → llama3:latest<br>
+                        <strong>Endpoint:</strong> <span class="code-inline">localhost:11434/api/chat</span><br>
+                        <strong>Temp:</strong> 0.2 · <strong>Top-P:</strong> 0.9<br>
+                        <strong>Format:</strong> JSON mode (structured output)<br>
+                        <strong>Timeout:</strong> 180s cho inference
+                    </div>
+                </div>
+            </div>
+            <div class="anim d2 flow-img-wrap">
+                <img src="docs/wk_llm_flow.jpg" alt="WK-llm Flow" class="flow-img">
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 10: WK-LLM — I/O ══════════════ -->
+    <div class="slide" data-slide="9">
+        <div class="full-content">
+            <div class="section-label text-amber anim">WK-llm — Input / Output</div>
+            <h2 class="slide-title anim d1" style="font-size:28px;">Dữ liệu vào & kết quả ra <span class="text-amber">chi tiết</span></h2>
+
+            <div class="io-row anim d2" style="margin-top:20px;">
+                <div class="io-box" style="border-left:3px solid var(--accent-amber);">
+                    <div class="io-box-title text-amber">📥 Input — RabbitMQ Message</div>
+                    <div class="code-block">
+<span class="comment">// Queue: processing-transcription</span>
+{
+  <span class="key">"audioUploadId"</span>: <span class="val">42</span>,
+  <span class="key">"speakers"</span>: [
+    {<span class="key">"fullName"</span>: <span class="str">"Nguyễn Văn A"</span>},
+    {<span class="key">"fullName"</span>: <span class="str">"Trần Thị B"</span>}
+  ],
+  <span class="key">"fullTranscriptText"</span>: <span class="str">"[0.5s - 3.8s] Nguyễn Văn A: Xin chào mọi người...\n[4.1s - 8.2s] Trần Thị B: Vâng, hôm nay..."</span>
+}
+                    </div>
+                </div>
+                <div class="io-arrow">→</div>
+                <div class="io-box" style="border-left:3px solid var(--accent-emerald);">
+                    <div class="io-box-title text-emerald">📤 Output — Callback Backend</div>
+                    <div class="code-block">
+<span class="comment">// POST /meeting-minutes/callback</span>
+{
+  <span class="key">"audioUploadId"</span>: <span class="val">42</span>,
+  <span class="key">"title"</span>: <span class="str">"Cuộc họp kế hoạch Q4..."</span>,
+  <span class="key">"participants"</span>: <span class="str">"Nguyễn Văn A, Trần Thị B"</span>,
+  <span class="key">"summary"</span>: <span class="str">"Cuộc họp tập trung..."</span>,
+  <span class="key">"key_decisions"</span>: <span class="str">"Thống nhất..."</span>,
+  <span class="key">"conclusions"</span>: <span class="str">"Kết luận..."</span>,
+  <span class="key">"action_items"</span>: [
+    {
+      <span class="key">"description"</span>: <span class="str">"Hoàn thành báo cáo"</span>,
+      <span class="key">"person_responsible"</span>: <span class="str">"Nguyễn Văn A"</span>,
+      <span class="key">"deadline"</span>: <span class="str">"15/11/2026"</span>,
+      <span class="key">"status"</span>: <span class="str">"pending"</span>
+    }
+  ]
+}
+                    </div>
+                </div>
+            </div>
+
+            <div class="cards-grid cols-2 anim d3" style="margin-top:16px;">
+                <div class="info-block">
+                    <div class="info-block-title">🌐 API Endpoints</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list amber">
+                            <li><span class="code-inline">POST /meeting-minutes/process</span> — JSON payload trực tiếp</li>
+                            <li><span class="code-inline">POST /meeting-minutes/upload-json</span> — Upload file JSON</li>
+                            <li><span class="code-inline">GET /meeting-minutes/process-audio/{id}</span> — Auto fetch transcript theo ID</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="info-block">
+                    <div class="info-block-title">📊 LLM Prompt Strategy</div>
+                    <div class="info-block-content">
+                        <ul class="mini-list amber">
+                            <li>System: "Thư ký AI điều hành chuyên nghiệp"</li>
+                            <li>Yêu cầu trung thực — không bịa đặt deadline</li>
+                            <li>Schema JSON cứng trong prompt → output chuẩn</li>
+                            <li>Tự chuẩn hóa trường bắt buộc sau khi parse</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 11: SUMMARY TABLE ══════════════ -->
+    <div class="slide" data-slide="10">
+        <div class="full-content">
+            <div class="section-label text-blue anim">Tổng kết</div>
+            <h2 class="slide-title anim d1">Bảng so sánh <span class="gradient-text">4 Workers</span></h2>
+
+            <table class="data-table anim d2" style="margin-top:20px;">
+                <thead>
+                    <tr>
+                        <th>Worker</th>
+                        <th>Port</th>
+                        <th>Queue</th>
+                        <th>AI Model</th>
+                        <th>Input</th>
+                        <th>Output</th>
+                        <th>Callback</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><strong class="text-purple">🎵 WK-payannote</strong></td>
+                        <td><code>:8008</code></td>
+                        <td><code>diarization-audio</code></td>
+                        <td>PyAnnote segmentation-3.0</td>
+                        <td>Video/Audio file URL</td>
+                        <td>N file WAV segments</td>
+                        <td><code>POST /audio-segments/upload-segments</code></td>
+                    </tr>
+                    <tr>
+                        <td><strong class="text-blue">🔊 WK-speechBrain</strong></td>
+                        <td><code>:8000</code></td>
+                        <td><code>embedding-audio</code></td>
+                        <td>ECAPA-TDNN (192D)</td>
+                        <td>Audio segment + speakers[]</td>
+                        <td>Speaker name + score</td>
+                        <td><code>PATCH /audio-segments/{id}</code></td>
+                    </tr>
+                    <tr>
+                        <td><strong class="text-cyan">📝 WK-stt</strong></td>
+                        <td><code>:8088</code></td>
+                        <td><code>stt-audio</code></td>
+                        <td>Whisper large (vi)</td>
+                        <td>Audio segment URL</td>
+                        <td>Transcript text (vi)</td>
+                        <td><code>POST /transcripts/stt-callback</code></td>
+                    </tr>
+                    <tr>
+                        <td><strong class="text-amber">🧠 WK-llm</strong></td>
+                        <td><code>:8888</code></td>
+                        <td><code>processing-transcription</code></td>
+                        <td>Ollama qwen2.5:3b</td>
+                        <td>Full transcript + speakers</td>
+                        <td>Minutes + Action Items</td>
+                        <td><code>POST /meeting-minutes/callback</code></td>
+                    </tr>
+                </tbody>
+            </table>
+
+            <div class="cards-grid cols-4 anim d3" style="margin-top:20px;">
+                <div class="card" style="padding:16px;text-align:center;">
+                    <div style="font-size:28px;font-weight:800;color:var(--accent-purple);">4</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">AI Workers</div>
+                </div>
+                <div class="card" style="padding:16px;text-align:center;">
+                    <div style="font-size:28px;font-weight:800;color:var(--accent-blue);">4</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">RabbitMQ Queues</div>
+                </div>
+                <div class="card" style="padding:16px;text-align:center;">
+                    <div style="font-size:28px;font-weight:800;color:var(--accent-cyan);">4</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">AI Models</div>
+                </div>
+                <div class="card" style="padding:16px;text-align:center;">
+                    <div style="font-size:28px;font-weight:800;color:var(--accent-amber);">1</div>
+                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">PM2 Ecosystem</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ══════════════ SLIDE 12: Q&A ══════════════ -->
+    <div class="slide" data-slide="11">
+        <div class="bg-glow tr"></div>
+        <div class="bg-glow bl"></div>
+        <div style="text-align:center;">
+            <div class="anim" style="display:inline-flex;align-items:center;gap:8px;background:rgba(59,130,246,0.1);border:1px solid rgba(59,130,246,0.2);padding:7px 18px;border-radius:100px;font-size:12px;font-weight:600;color:var(--accent-blue);margin-bottom:24px;">
+                Cảm ơn đã lắng nghe!
+            </div>
+            <h1 class="slide-title anim d1" style="font-size:56px;"><span class="gradient-text">Q&A</span></h1>
+            <p class="slide-subtitle anim d2" style="max-width:550px;margin:0 auto;">
+                4 AI Workers — Mỗi worker một chức năng chuyên biệt<br>
+                Xử lý hoàn toàn tự động từ video đến biên bản cuộc họp
+            </p>
+            <div style="display:flex;gap:14px;margin-top:36px;justify-content:center;flex-wrap:wrap;" class="anim d3">
+                <div style="display:flex;align-items:center;gap:8px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:10px 18px;border-radius:10px;font-size:12px;font-weight:600;">
+                    <div class="bg-purple" style="width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px;">🎵</div>
+                    Diarization
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:10px 18px;border-radius:10px;font-size:12px;font-weight:600;">
+                    <div class="bg-blue" style="width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px;">🔊</div>
+                    Identification
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:10px 18px;border-radius:10px;font-size:12px;font-weight:600;">
+                    <div class="bg-cyan" style="width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px;">📝</div>
+                    Transcription
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;background:var(--bg-card);border:1px solid rgba(255,255,255,0.05);padding:10px 18px;border-radius:10px;font-size:12px;font-weight:600;">
+                    <div class="bg-amber" style="width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px;">🧠</div>
+                    Summarization
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Nav -->
+    <div class="nav-bar">
+        <div class="nav-info" id="slideInfo">Slide 1 / 12</div>
+        <div class="nav-dots" id="navDots"></div>
+        <div class="nav-buttons">
+            <button class="nav-btn" onclick="prevSlide()">← Prev</button>
+            <button class="nav-btn" onclick="nextSlide()">Next →</button>
+        </div>
+    </div>
+    <div class="kbd-hint"><kbd>←</kbd> <kbd>→</kbd> hoặc <kbd>Space</kbd></div>
+
+    <script>
+        const T=12; let cur=0, busy=false;
+        const S=document.querySelectorAll('.slide');
+        const PB=document.getElementById('progressBar');
+        const SI=document.getElementById('slideInfo');
+        const ND=document.getElementById('navDots');
+        for(let i=0;i<T;i++){const d=document.createElement('div');d.className='nav-dot'+(i===0?' active':'');d.onclick=()=>go(i);ND.appendChild(d);}
+
+        function ui(){
+            PB.style.width=((cur+1)/T*100)+'%';
+            SI.textContent=`Slide ${cur+1} / ${T}`;
+            document.querySelectorAll('.nav-dot').forEach((d,i)=>d.classList.toggle('active',i===cur));
+        }
+
+        function go(n){
+            if(busy||n===cur)return; busy=true;
+            const dir=n>cur?1:-1, p=S[cur], nx=S[n];
+            p.classList.remove('active'); p.style.transform=dir>0?'translateX(-50px)':'translateX(50px)';
+            nx.style.transform=dir>0?'translateX(50px)':'translateX(-50px)';
+            nx.querySelectorAll('.anim').forEach(e=>{e.style.animation='none';e.offsetHeight;e.style.animation='';});
+            requestAnimationFrame(()=>{nx.classList.add('active');nx.style.transform='';});
+            cur=n; ui();
+            setTimeout(()=>{p.style.transform='';busy=false;},450);
+        }
+
+        function nextSlide(){if(cur<T-1)go(cur+1);}
+        function prevSlide(){if(cur>0)go(cur-1);}
+
+        document.addEventListener('keydown',e=>{
+            if(e.key==='ArrowRight'||e.key===' '||e.key==='Enter'){e.preventDefault();nextSlide();}
+            else if(e.key==='ArrowLeft'||e.key==='Backspace'){e.preventDefault();prevSlide();}
+            else if(e.key==='Home'){e.preventDefault();go(0);}
+            else if(e.key==='End'){e.preventDefault();go(T-1);}
+        });
+
+        let tx=0;
+        document.addEventListener('touchstart',e=>tx=e.touches[0].clientX);
+        document.addEventListener('touchend',e=>{const d=tx-e.changedTouches[0].clientX;if(Math.abs(d)>50){d>0?nextSlide():prevSlide();}});
+        ui();
+    </script>
+</body>
+</html>
