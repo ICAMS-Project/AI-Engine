@@ -33,13 +33,18 @@ HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", 8008))
 
 
-def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optional[int] = None):
+def process_video_pipeline(
+    task_id: str, 
+    video_path: str, 
+    audio_upload_id: Optional[int] = None,
+    upload_to_api: bool = False
+) -> dict:
     """
-    Quy trình xử lý video ngầm (Background Task):
+    Quy trình xử lý video ngầm (Background Task / Worker):
     1. Convert video -> WAV 16kHz
-    2. Chạy PyAnnote Diarization tách các câu
-    3. Cắt từng câu thành file .wav con và upload lên Backend /audio-segments/upload-segment
-    4. Báo cáo tiến độ liên tục.
+    2. Chạy PyAnnote Diarization tách các câu theo người nói
+    3. Cắt từng câu và upload lên Backend qua API nếu upload_to_api=True
+    4. Báo cáo tiến độ và trả về diarize_result
     """
     wav_path = f"temp_audio_{task_id}.wav"
 
@@ -85,52 +90,18 @@ def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optio
         segments = diarize_result.get("segments", [])
         total_segs = len(segments)
 
-        # Bước 4: Tự động cắt nhỏ từng câu và upload lên Backend NestJS
-        upload_id = audio_upload_id
-        if upload_id is None:
-            try:
-                upload_id = int(task_id)
-            except (ValueError, TypeError):
-                pass
-
-        if upload_id is not None and total_segs > 0:
-            print(f"[*] Bắt đầu cắt {total_segs} file segments...")
-            segment_items = []
-            for idx, seg in enumerate(segments, 1):
-                seg_wav_path = f"temp_seg_{task_id}_{idx}.wav"
-                try:
-                    ok = slice_audio_segment(
-                        input_wav=wav_path,
-                        start_sec=seg["start"],
-                        end_sec=seg["end"],
-                        output_segment_wav=seg_wav_path
-                    )
-                    if ok:
-                        segment_items.append({
-                            "file_path": seg_wav_path,
-                            "start_time": seg["start"],
-                            "end_time": seg["end"],
-                            "confidence_score": 0.95
-                        })
-                except Exception as e:
-                    print(f"[!] Lỗi khi cắt segment {idx}: {e}")
-
-            if segment_items:
-                print(f"[*] Đã cắt xong {len(segment_items)}/{total_segs} segments. Đang upload toàn bộ file về BACKEND_URL...")
-                try:
-                    ProgressNotifier.upload_audio_segments(
-                        audio_upload_id=upload_id,
-                        segments_list=segment_items
-                    )
-                finally:
-                    # Dọn dẹp tất cả file segment tạm
-                    for item in segment_items:
-                        p = item.get("file_path")
-                        if p and os.path.exists(p):
-                            try:
-                                os.remove(p)
-                            except Exception:
-                                pass
+        # Bước 4: Cắt nhỏ từng câu và gọi BACKEND_URL để lưu về DB
+        if total_segs > 0:
+            from backend_api import slice_and_save_segments_to_db
+            print(f"[*] Bắt đầu cắt và gọi BACKEND_URL để lưu {total_segs} segments về DB...")
+            segments = slice_and_save_segments_to_db(
+                input_wav=wav_path,
+                segments=segments,
+                audio_upload_id=audio_upload_id,
+                task_id=task_id,
+                progress_callback=progress_callback
+            )
+            diarize_result["segments"] = segments
 
         # Bước 5: Hoàn tất
         ProgressNotifier.notify(
@@ -141,6 +112,8 @@ def process_video_pipeline(task_id: str, video_path: str, audio_upload_id: Optio
             message=f"Hoàn thành xuất sắc! Đã cắt và tách thành công {diarize_result['total_sentences']} đoạn câu nói.",
             data=diarize_result
         )
+
+        return diarize_result
 
 
     except Exception as e:
@@ -229,6 +202,16 @@ async def process_video_sync(
 
         convert_video_to_wav(temp_video_path, temp_wav_path)
         result = run_diarization(temp_wav_path)
+        segments = result.get("segments", [])
+        if segments:
+            from backend_api import slice_and_save_segments_to_db
+            segments = slice_and_save_segments_to_db(
+                input_wav=temp_wav_path,
+                segments=segments,
+                audio_upload_id=assigned_task_id,
+                task_id=assigned_task_id
+            )
+            result["segments"] = segments
         return {
             "status": "SUCCESS",
             "task_id": assigned_task_id,
@@ -250,4 +233,4 @@ def health_check():
     }
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host=HOST, port=PORT, reload=True)
+    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)

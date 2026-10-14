@@ -1,153 +1,140 @@
 # WK-payannote: Dịch vụ AI Tách Câu Theo Người Nói Từ Video
 
 Dịch vụ Microservice AI chuyên trách:
-1. Tiếp nhận file Video (MP4, MKV, MOV, AVI...) qua REST API.
+1. Tiếp nhận file Video/Audio qua RabbitMQ Queue (`diarization-audio`) hoặc REST API.
 2. Tự động trích xuất và chuẩn hóa âm thanh sang định dạng **WAV 16kHz Mono** bằng `ffmpeg`.
-3. Ứng dụng **PyAnnote.audio** để nhận diện và tách các câu theo từng người nói (`SPEAKER_00`, `SPEAKER_01`...).
-4. **Liên tục báo cáo trạng thái và tiến độ (%)** về Backend NestJS trong suốt quá trình xử lý.
+3. Ứng dụng **PyAnnote.audio** (`segmentation-3.0` / `speaker-diarization-3.1`) để nhận diện và tách các câu theo từng người nói (`SPEAKER_00`, `SPEAKER_01`...).
+4. **Trả kết quả 2 chiều qua Message Queue** (`diarization-audio-result`), loại bỏ hoàn toàn phụ thuộc vào HTTP Callback và JWT authentication.
 
 ---
 
-## 1. Cấu hình biến môi trường (`.env`)
+## 🚀 Kiến trúc Message Queue 2 chiều (Event-Driven)
 
-Tạo file `.env` từ `.env.example`:
-```env
+```
+[Backend NestJS]
+       │
+       │ 1. Đẩy task (video/audio URL + audioUploadId)
+       ▼
+ [Queue: diarization-audio]
+       │
+       │ 2. Tải file, convert WAV 16kHz & chạy PyAnnote Diarization
+       ▼
+ [WK-payannote] ─── Tách câu theo Speaker & Cắt từng đoạn WAV
+       │
+       │ 3. Gọi BACKEND_URL (POST /audio-segments/upload-audio)
+       ▼
+ [Backend DB & Storage] ─── Lưu vào bảng storage_objects & audio_segments
+       │
+       │ 4. Bắn kết quả task hoàn thành (kèm danh sách DB segment ID)
+       ▼
+ [Queue: diarization-audio-result]
+       │
+       │ 5. Backend nhận kết quả hoàn tất -> Kích hoạt tiếp quy trình
+       ▼
+[Backend NestJS]
+```
+
+---
+
+## 1. Luồng đi: Task Input (`diarization-audio`)
+
+Backend publish message vào queue `diarization-audio`:
+
+```json
+{
+  "audioUploadId": 6,
+  "file_url": "http://192.168.20.251:7001/meeting-pipeline/meeting_01.mp4"
+}
+```
+
+*Hỗ trợ linh hoạt các trường: `audioUploadId`, `audio_upload_id`, `id` và `file_url`, `video_url`, `url`, `fileUrl`.*
+
+---
+
+## 2. Luồng về: Result Output (`diarization-audio-result`)
+
+Sau khi xử lý xong, AI Worker đẩy kết quả vào queue `diarization-audio-result`:
+
+### Khi thành công (`status: "success"`):
+```json
+{
+  "status": "success",
+  "audioUploadId": 6,
+  "audio_upload_id": 6,
+  "id": 6,
+  "task_id": "6",
+  "file_url": "http://192.168.20.251:7001/meeting-pipeline/meeting_01.mp4",
+  "total_speakers": 2,
+  "speakers_list": ["SPEAKER_00", "SPEAKER_01"],
+  "total_sentences": 5,
+  "total_audio_duration_seconds": 24.5,
+  "segments": [
+    {
+      "audioUploadId": 6,
+      "sentence_index": 1,
+      "start": 0.52,
+      "end": 4.10,
+      "duration": 3.58,
+      "speaker": "SPEAKER_00",
+      "objectKey": "1792006820407-temp_seg_6_1.wav",
+      "bucketName": "meeting-diarize",
+      "fileSize": 102798,
+      "url": "http://192.168.20.251:7001/meeting-diarize/1792006820407-temp_seg_6_1.wav?X-Amz-...",
+      "direct_url": "http://192.168.20.251:7001/meeting-diarize/1792006820407-temp_seg_6_1.wav",
+      "confidenceScore": 0.95
+    }
+  ],
+  "data": { ... },
+  "completedAt": "2026-10-14T19:15:00Z"
+}
+```
+
+### Khi thất bại (`status: "failed"`):
+```json
+{
+  "status": "failed",
+  "audioUploadId": 6,
+  "audio_upload_id": 6,
+  "id": 6,
+  "task_id": "6",
+  "error": "Chi tiết lỗi...",
+  "failedAt": "2026-10-14T19:15:00Z"
+}
+```
+
+---
+
+## 3. Cấu hình biến môi trường (`.env`)
+
+```ini
+# Cấu hình mạng
 HOST=0.0.0.0
-PORT=8001
+PORT=8008
 
-# Địa chỉ Backend NestJS
-BACKEND_URL=http://192.168.1.17:8080
-# Endpoint nhận tiến độ ({task_id} sẽ tự thay bằng ID tương ứng)
-PROGRESS_ENDPOINT=/video-tasks/{task_id}/progress
-PROGRESS_HTTP_METHOD=PATCH
-
-# Token Hugging Face
+# Model Configuration
 HF_TOKEN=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
-PYANNOTE_MODEL=pyannote/speaker-diarization-3.1
-```
+PYANNOTE_MODEL=pyannote/segmentation-3.0
 
-> **Lưu ý quan trọng về `HF_TOKEN`:**
-> Tài khoản Hugging Face của bạn cần bấm **"Accept conditions"** trên 2 trang sau để được cấp quyền tải model:
-> 1. [pyannote/speaker-diarization-3.1](https://huggingface.co/pyannote/speaker-diarization-3.1)
-> 2. [pyannote/segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)
+# RabbitMQ Configuration
+RABBITMQ_HOST=100.103.219.4
+RABBITMQ_USER=admin
+RABBITMQ_PASSWORD=...
+RABBITMQ_PORT=5672
 
----
+# Hàng đợi (Queue)
+QUEUE_NAME=diarization-audio
+RESULT_QUEUE_NAME=diarization-audio-result
 
-## 2. Các API Endpoints
-
-### 1. `POST /diarize/process` (Bất đồng bộ - Khuyên dùng)
-- **Mục đích**: Người dùng upload video, hệ thống trả về ngay `202 Accepted` kèm `task_id`. Quá trình convert và AI tách câu chạy ngầm và **liên tục bắn webhook về Backend**.
-- **Body (`form-data`)**:
-  - `file`: File video (bắt buộc)
-  - `task_id`: Mã định danh task từ Backend (tùy chọn, nếu bỏ trống hệ thống tự sinh UUID).
-- **Response trả về ngay**:
-  ```json
-  {
-    "status": "ACCEPTED",
-    "task_id": "task_abc12345",
-    "filename": "meeting.mp4",
-    "message": "Video đã được tiếp nhận thành công. Hệ thống đang xử lý và sẽ liên tục cập nhật tiến độ về Backend."
-  }
-  ```
-
-### 2. `POST /diarize/sync` (Đồng bộ - Dùng để test nhanh)
-- **Mục đích**: Giữ kết nối HTTP cho đến khi AI xử lý xong và trả về kết quả JSON trực tiếp.
-
-### 3. `GET /health`
-- Kiểm tra trạng thái service và phần cứng (CUDA GPU, Apple MPS, hoặc CPU).
-
----
-
-## 3. Định dạng dữ liệu gửi về Backend (`PATCH /video-tasks/{task_id}/progress`)
-
-Trong suốt quá trình xử lý, worker sẽ liên tục gửi payload có dạng:
-
-```json
-{
-  "task_id": "task_abc12345",
-  "status": "PROCESSING",
-  "progress": 65,
-  "stage": "DIARIZING",
-  "message": "Đang phân tích AI bước: segmentation (15/20)",
-  "data": null,
-  "updated_at": 1726075600
-}
-```
-
-### Khi hoàn tất thành công (`100%`):
-```json
-{
-  "task_id": "task_abc12345",
-  "status": "COMPLETED",
-  "progress": 100,
-  "stage": "DONE",
-  "message": "Hoàn thành xuất sắc! Đã phát hiện 2 người nói và tách thành 5 câu.",
-  "data": {
-    "total_speakers": 2,
-    "speakers_list": ["SPEAKER_00", "SPEAKER_01"],
-    "total_sentences": 5,
-    "total_audio_duration_seconds": 24.5,
-    "segments": [
-      {
-        "sentence_index": 1,
-        "start": 0.52,
-        "end": 4.10,
-        "duration": 3.58,
-        "speaker": "SPEAKER_00"
-      },
-      {
-        "sentence_index": 2,
-        "start": 4.60,
-        "end": 8.35,
-        "duration": 3.75,
-        "speaker": "SPEAKER_01"
-      }
-    ]
-  },
-  "updated_at": 1726075650
-}
+# Backend API Callback để lưu audio segments về DB
+BACKEND_URL=http://100.93.89.16:7894/audio-segments/upload-audio
 ```
 
 ---
 
-## 4. Hướng dẫn chạy
+## 4. Kiểm thử luồng 2 chiều (End-to-End)
 
-### Cách 1: Chạy trực tiếp trên máy Mac (Dev)
-Yêu cầu đã cài đặt `ffmpeg` (`brew install ffmpeg`):
+Chạy script test để bắn task, kiểm tra cắt segment lưu về DB qua BACKEND_URL và hứng kết quả từ RabbitMQ:
 
 ```bash
-cd /Users/tanhuynh/Documents/ai-woker/WK-payannote
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-
-# Khởi động server
-python main.py
-```
-
-### Cách 2: Chạy bằng Docker
-```bash
-# Build image
-docker build -t wk-payannote:v1 .
-
-# Chạy container
-docker run -d \
-  --name wk-payannote \
-  --env-file .env \
-  -p 8001:8001 \
-  --restart unless-stopped \
-  wk-payannote:v1
-
-# Xem log
-docker logs -f wk-payannote
-```
-
----
-
-## 5. Lệnh Test nhanh qua cURL
-
-```bash
-curl -X POST "http://localhost:8001/diarize/process" \
-  -F "file=@/duong_dan/toi/video.mp4" \
-  -F "task_id=task_demo_001"
+./venv/bin/python test_rabbitmq.py
 ```

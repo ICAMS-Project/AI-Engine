@@ -9,5 +9,4 @@ pyannote.audio
 pydantic
 pika
 soundfile
-
-
+minio

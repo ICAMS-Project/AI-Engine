@@ -15,6 +15,7 @@ RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
 RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'admin')
 RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '123@123AbcTH')
 QUEUE_NAME = os.getenv('QUEUE_NAME', 'diarization-audio')
+RESULT_QUEUE_NAME = os.getenv('RESULT_QUEUE_NAME', 'diarization-audio-result')
 
 def download_file(file_url: str, output_path: str, timeout: int = 120):
     """Tải file video/audio từ URL về máy với streaming để tránh tràn RAM"""
@@ -31,17 +32,27 @@ def process_message(ch, method, properties, body):
     from main import process_video_pipeline
 
     task_id = "unknown"
+    audio_upload_id = None
+    file_url = None
+    data = {}
     temp_file_path = None
-    task_result = {"success": False, "error": None}
+    task_result = {"success": False, "error": None, "result": None}
 
     def run_worker():
-        nonlocal temp_file_path, task_id
+        nonlocal temp_file_path, task_id, audio_upload_id, file_url, data
         try:
+            load_dotenv(override=True)
             data = json.loads(body)
+            print(f"\n[*] [RabbitMQ] Nhận task mới từ queue '{QUEUE_NAME}': {data}")
             
             # Nhận diện linh hoạt các trường dữ liệu
-            audio_upload_id = data.get("audioUploadId") or data.get("audio_upload_id") or data.get("id")
-            file_url = data.get("file_url") or data.get("video_url") or data.get("url")
+            audio_upload_id = (
+                data.get("audioUploadId") 
+                or data.get("audio_upload_id") 
+                or data.get("id")
+                or data.get("uploadId")
+            )
+            file_url = data.get("file_url") or data.get("video_url") or data.get("url") or data.get("fileUrl")
             task_id = str(audio_upload_id or data.get("task_id") or uuid.uuid4().hex[:12])
 
             if not file_url:
@@ -58,15 +69,18 @@ def process_message(ch, method, properties, body):
             
             download_file(file_url, temp_file_path)
 
-            # Chạy quy trình cắt câu và upload lên Backend
-            process_video_pipeline(
+            # Chạy quy trình cắt câu, gọi BACKEND_URL lưu về DB và nhận kết quả diarization
+            upload_to_api = data.get("upload_to_api", False)
+            diarize_result = process_video_pipeline(
                 task_id=task_id,
                 video_path=temp_file_path,
-                audio_upload_id=int(audio_upload_id) if audio_upload_id else None
+                audio_upload_id=audio_upload_id,
+                upload_to_api=upload_to_api
             )
 
             print(f"[v] [RabbitMQ] XỬ LÝ HOÀN TẤT TASK ID: {task_id}")
             task_result["success"] = True
+            task_result["result"] = diarize_result
 
         except Exception as e:
             print(f"[x] [RabbitMQ] LỖI XỬ LÝ TASK {task_id}: {e}")
@@ -83,7 +97,6 @@ def process_message(ch, method, properties, body):
     worker_thread.start()
 
     # Trong lúc thread AI đang tính toán, liên tục duy trì Heartbeat và bắt sự kiện RabbitMQ
-    # connection.sleep(1.0) sẽ gửi ping/pong đều đặn giúp không bao giờ bị rớt mạng hay BrokenPipe
     while worker_thread.is_alive():
         try:
             ch.connection.sleep(1.0)
@@ -94,16 +107,101 @@ def process_message(ch, method, properties, body):
     # Đảm bảo thread hoàn thành
     worker_thread.join()
 
-    # Sau khi xong, gửi ACK hoặc NACK trên chính thread quản lý connection
+    # Sau khi xử lý xong, đẩy kết quả vào Result Queue (Message Queue Architecture)
+    target_result_queue = (
+        (properties.reply_to if properties and properties.reply_to else None) 
+        or os.getenv('RESULT_QUEUE_NAME', 'diarization-audio-result')
+    )
+
     try:
         if task_result["success"]:
+            diarize_result = task_result["result"] or {}
+            
+            # Chuẩn bị payload kết quả gửi về Result Queue cho Backend
+            result_payload = {
+                "status": "success",
+                "audioUploadId": int(audio_upload_id) if str(audio_upload_id).isdigit() else audio_upload_id,
+                "audio_upload_id": int(audio_upload_id) if str(audio_upload_id).isdigit() else audio_upload_id,
+                "id": int(audio_upload_id) if str(audio_upload_id).isdigit() else audio_upload_id,
+                "task_id": task_id,
+                "file_url": file_url,
+                "total_speakers": diarize_result.get("total_speakers"),
+                "speakers_list": diarize_result.get("speakers_list"),
+                "total_sentences": diarize_result.get("total_sentences"),
+                "total_audio_duration_seconds": diarize_result.get("total_audio_duration_seconds"),
+                "segments": diarize_result.get("segments", []),
+                "data": diarize_result,
+                "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            }
+
+            # Kèm các trường bổ sung từ input message nếu có
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if k not in result_payload and k not in ["file_url", "video_url", "url", "fileUrl"]:
+                        result_payload[k] = v
+
+            # Đảm bảo queue kết quả tồn tại nếu là queue mặc định
+            if target_result_queue == RESULT_QUEUE_NAME:
+                try:
+                    ch.queue_declare(queue=RESULT_QUEUE_NAME, durable=True)
+                except Exception:
+                    pass
+
+            ch.basic_publish(
+                exchange='',
+                routing_key=target_result_queue,
+                body=json.dumps(result_payload, ensure_ascii=False),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,  # Persistent message
+                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                    content_type="application/json"
+                )
+            )
+            total_segs = len(diarize_result.get("segments", []))
+            print(f"[v] [RabbitMQ] Đã đẩy kết quả ({total_segs} segments) vào Queue '{target_result_queue}' cho Task ID: {task_id}")
             print(f"[v] [RabbitMQ] Gửi xác nhận hoàn tất (ACK) Task ID: {task_id}")
             ch.basic_ack(delivery_tag=method.delivery_tag)
         else:
-            print(f"[!] [RabbitMQ] Từ chối task lỗi (NACK, requeue=False) Task ID: {task_id}")
-            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+            # Gửi thông báo thất bại vào Result Queue để Backend biết
+            try:
+                error_payload = {
+                    "status": "failed",
+                    "audioUploadId": audio_upload_id,
+                    "audio_upload_id": audio_upload_id,
+                    "task_id": task_id,
+                    "id": audio_upload_id,
+                    "error": str(task_result["error"]),
+                    "failedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                }
+                if target_result_queue == RESULT_QUEUE_NAME:
+                    try:
+                        ch.queue_declare(queue=RESULT_QUEUE_NAME, durable=True)
+                    except Exception:
+                        pass
+
+                ch.basic_publish(
+                    exchange='',
+                    routing_key=target_result_queue,
+                    body=json.dumps(error_payload, ensure_ascii=False),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,
+                        correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                        content_type="application/json"
+                    )
+                )
+                print(f"[-] [RabbitMQ] Đã gửi báo lỗi vào Queue '{target_result_queue}' cho Task ID: {task_id}")
+            except Exception as pub_err:
+                print(f"[!] [RabbitMQ] Lỗi khi gửi error payload vào result queue: {pub_err}")
+
+            # Đã ghi nhận lỗi về result queue nên ACK để tránh nghẽn hàng đợi
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+
     except Exception as e:
-        print(f"[x] [RabbitMQ] Lỗi khi gửi ACK/NACK: {e}")
+        print(f"[x] [RabbitMQ] Lỗi khi gửi kết quả / ACK: {e}")
+        try:
+            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+        except Exception:
+            pass
 
 def main():
     while True:
@@ -121,12 +219,15 @@ def main():
             connection = pika.BlockingConnection(conn_params)
             channel = connection.channel()
 
+            # Khai báo cả Task Queue (in) và Result Queue (out)
             channel.queue_declare(queue=QUEUE_NAME, durable=True)
+            channel.queue_declare(queue=RESULT_QUEUE_NAME, durable=True)
+
             # Mỗi thời điểm chỉ xử lý 1 task video để tránh tràn CPU/GPU
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=QUEUE_NAME, on_message_callback=process_message)
 
-            print(f"[*] [RabbitMQ] SẴN SÀNG! Đang lắng nghe queue '{QUEUE_NAME}'...")
+            print(f"[*] [RabbitMQ] SẴN SÀNG! Đang lắng nghe queue '{QUEUE_NAME}', kết quả trả về '{RESULT_QUEUE_NAME}'...")
             channel.start_consuming()
         except pika.exceptions.AMQPConnectionError as e:
             print(f"[!] [RabbitMQ] Mất kết nối ({e}). Tự động thử lại sau 5 giây...")
