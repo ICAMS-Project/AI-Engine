@@ -15,84 +15,224 @@ RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "100.103.219.4")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", 5672))
 RABBITMQ_USER = os.getenv("RABBITMQ_USER", "admin")
 RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "123@123AbcTH")
+
 QUEUE_NAME = os.getenv("QUEUE_NAME", "stt-audio")
+RABBITMQ_QUEUE_STT_RESULT = os.getenv("RABBITMQ_QUEUE_STT_RESULT", "stt-audio-result")
+
 
 def process_message(ch, method, properties, body):
+    """
+    Xử lý task Speech-To-Text (Whisper):
+    Hỗ trợ 2 chế độ:
+    1. BATCH MODE: Nhận danh sách `segments` (sau khi đã nhận diện người nói từ SpeechBrain),
+       phiên âm từng đoạn audio, thêm text/transcript vào mỗi segment và trả kết quả tổng hợp về 'stt-audio-result'.
+    2. SINGLE SEGMENT MODE: Nhận 1 segment đơn lẻ và trả kết quả về 'stt-audio-result'.
+    """
     task_id = "unknown"
-    temp_file_path = None
-    task_result = {"success": False, "error": None}
+    audio_upload_id = None
+    task_result = {"success": False, "error": None, "payload": None}
 
     def run_worker():
-        nonlocal temp_file_path, task_id
+        nonlocal task_id, audio_upload_id
         try:
+            load_dotenv(override=True)
             data = json.loads(body)
 
-            # 1. Nhận diện linh hoạt trường segment_id
-            segment_id = (
-                data.get("audio-segment-id") or
-                data.get("audio_segment_id") or
-                data.get("audioSegmentId") or
-                data.get("segment_id") or
-                data.get("id") or
-                (data.get("audioSegment", {}).get("id") if isinstance(data.get("audioSegment"), dict) else None) or
-                (data.get("audioSegment", {}).get("audioSegmentId") if isinstance(data.get("audioSegment"), dict) else None)
+            # 1. Trích xuất thông tin chung
+            audio_upload_id = (
+                data.get("audioUploadId")
+                or data.get("audio_upload_id")
+                or data.get("taskId")
+                or data.get("correlationId")
+                or (data.get("audioSegment", {}).get("audioUploadId") if isinstance(data.get("audioSegment"), dict) else None)
             )
-            task_id = str(segment_id or uuid.uuid4().hex[:12])
-
-            # 2. Nhận diện link audio (từ RustFS/MinIO/S3)
-            file_url = (
-                (data.get("audioSegment", {}).get("url") if isinstance(data.get("audioSegment"), dict) else None) or
-                data.get("audio-url") or
-                data.get("file-url") or
-                data.get("file_url") or
-                data.get("audio_url") or
-                data.get("url")
+            meeting_id = data.get("meetingId") or data.get("meeting_id")
+            correlation_id = (
+                (properties.correlation_id if properties and properties.correlation_id else None)
+                or data.get("correlationId")
+                or data.get("taskId")
+                or audio_upload_id
             )
-
-            if not file_url:
-                raise ValueError(f"Message không chứa 'file_url' hoặc 'url' hợp lệ: {data}")
-
-            print(f"\n{'='*50}")
-            print(f"[*] [RabbitMQ STT] Nhận Task Segment ID: {segment_id}")
-            print(f"[*] File URL: {file_url}")
-            print(f"{'='*50}")
-
-            # 3. Tải file về thư mục tạm
-            file_ext = os.path.splitext(file_url.split("?")[0])[1] or ".wav"
-            temp_file_path = f"temp_stt_{task_id}{file_ext}"
-
-            download_audio_from_url(file_url, temp_file_path)
-
-            # 4. Chạy Speech-To-Text bằng Whisper
+            task_id = str(data.get("taskId") or correlation_id or audio_upload_id or uuid.uuid4().hex[:12])
             lang = data.get("language")
-            stt_result = transcribe_audio(temp_file_path, language=lang)
-            text = stt_result.get("text", "").strip()
 
-            print(f"[v] [STT Hoàn tất] ID {segment_id} -> \"{text}\"")
+            segments_list = data.get("segments")
 
-            # 5. Gửi kết quả về Backend NestJS
-            if segment_id:
-                backend_res = send_transcript_to_backend(segment_id=segment_id, text=text)
-                if not backend_res.get("success"):
-                    print(f"[!] Cảnh báo: Backend chưa ghi nhận được kết quả cho ID {segment_id}")
+            if isinstance(segments_list, list) and len(segments_list) > 0:
+                # ========================================================
+                # CHẾ ĐỘ 1: BATCH MODE (Duyệt mảng segments của meeting)
+                # ========================================================
+                total_segments = len(segments_list)
+                print(f"\n{'='*55}")
+                print(f"[*] [RabbitMQ STT BATCH] Nhận Upload ID: {audio_upload_id} (Meeting: {meeting_id})")
+                print(f"[*] Tổng số segments cần phiên âm Whisper: {total_segments}")
+                print(f"{'='*55}")
 
-            task_result["success"] = True
+                processed_segments = []
+
+                for idx, seg in enumerate(segments_list):
+                    if not isinstance(seg, dict):
+                        continue
+
+                    seg_copy = dict(seg)
+                    seg_id = (
+                        seg.get("id")
+                        or seg.get("segmentId")
+                        or seg.get("audioSegmentId")
+                        or f"seg_{idx}"
+                    )
+                    seg_url = (
+                        seg.get("url")
+                        or seg.get("fileUrl")
+                        or seg.get("audioUrl")
+                        or (seg.get("storageObject", {}).get("url") if isinstance(seg.get("storageObject"), dict) else None)
+                    )
+
+                    seg_copy["id"] = seg_id
+                    seg_copy["segmentId"] = seg_id
+                    seg_copy["audioSegmentId"] = seg_id
+                    if audio_upload_id:
+                        seg_copy["audioUploadId"] = audio_upload_id
+
+                    if not seg_url:
+                        print(f"[!] Segment {idx+1}/{total_segments} (ID: {seg_id}) không có URL audio -> Bỏ qua")
+                        seg_copy["text"] = ""
+                        seg_copy["transcript"] = ""
+                        processed_segments.append(seg_copy)
+                        continue
+
+                    file_ext = os.path.splitext(seg_url.split("?")[0])[1] or ".wav"
+                    temp_seg_file = f"temp_stt_seg_{seg_id}_{uuid.uuid4().hex[:6]}{file_ext}"
+
+                    try:
+                        download_audio_from_url(seg_url, temp_seg_file)
+                        stt_result = transcribe_audio(temp_seg_file, language=lang)
+                        text = stt_result.get("text", "").strip()
+
+                        seg_copy["text"] = text
+                        seg_copy["transcript"] = text
+                        person_info = seg_copy.get("person") or seg_copy.get("fullName") or "Unknown"
+                        print(f"[{idx+1}/{total_segments}] Segment {seg_id} ({person_info}) -> \"{text}\"")
+
+                        # Gọi thêm callback API nếu được bật
+                        if data.get("notifyBackendHttp", False):
+                            try:
+                                send_transcript_to_backend(segment_id=seg_id, text=text)
+                            except Exception:
+                                pass
+
+                    except Exception as seg_err:
+                        print(f"[x] Lỗi phiên âm segment {seg_id}: {seg_err}")
+                        seg_copy["text"] = ""
+                        seg_copy["transcript"] = ""
+                        seg_copy["error"] = str(seg_err)
+                    finally:
+                        if os.path.exists(temp_seg_file):
+                            try:
+                                os.remove(temp_seg_file)
+                            except Exception:
+                                pass
+
+                    processed_segments.append(seg_copy)
+
+                res_payload = {
+                    "status": "success",
+                    "audioUploadId": audio_upload_id,
+                    "audio_upload_id": audio_upload_id,
+                    "meetingId": meeting_id,
+                    "meeting_id": meeting_id,
+                    "taskId": task_id,
+                    "task_id": task_id,
+                    "correlationId": correlation_id,
+                    "totalSegments": len(processed_segments),
+                    "total_segments": len(processed_segments),
+                    "segments": processed_segments,
+                    "results": processed_segments,
+                    "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                }
+
+                task_result["success"] = True
+                task_result["payload"] = res_payload
+                print(f"[v] [RabbitMQ STT BATCH] Hoàn tất phiên âm {len(processed_segments)}/{total_segments} segments")
+
+            else:
+                # ========================================================
+                # CHẾ ĐỘ 2: SINGLE SEGMENT MODE (Tương thích ngược)
+                # ========================================================
+                segment_id = (
+                    data.get("audio-segment-id")
+                    or data.get("audio_segment_id")
+                    or data.get("audioSegmentId")
+                    or data.get("segment_id")
+                    or data.get("id")
+                    or (data.get("audioSegment", {}).get("id") if isinstance(data.get("audioSegment"), dict) else None)
+                )
+
+                file_url = (
+                    (data.get("audioSegment", {}).get("url") if isinstance(data.get("audioSegment"), dict) else None)
+                    or data.get("audio-url")
+                    or data.get("file-url")
+                    or data.get("file_url")
+                    or data.get("audio_url")
+                    or data.get("url")
+                )
+
+                if not file_url:
+                    raise ValueError(f"Message STT không chứa 'file_url' hoặc 'url' hợp lệ: {data}")
+
+                print(f"\n{'='*50}")
+                print(f"[*] [RabbitMQ STT SINGLE] Nhận Task Segment ID: {segment_id} (Upload ID: {audio_upload_id})")
+                print(f"[*] File URL: {file_url}")
+                print(f"{'='*50}")
+
+                file_ext = os.path.splitext(file_url.split("?")[0])[1] or ".wav"
+                temp_file_path = f"temp_stt_{segment_id}_{uuid.uuid4().hex[:6]}{file_ext}"
+
+                try:
+                    download_audio_from_url(file_url, temp_file_path)
+                    stt_result = transcribe_audio(temp_file_path, language=lang)
+                    text = stt_result.get("text", "").strip()
+
+                    print(f"[v] [STT Hoàn tất] ID {segment_id} -> \"{text}\"")
+
+                    res_payload = {
+                        "status": "success",
+                        "audioUploadId": audio_upload_id,
+                        "audio_upload_id": audio_upload_id,
+                        "audioSegmentId": segment_id,
+                        "audio_segment_id": segment_id,
+                        "segment_id": segment_id,
+                        "id": segment_id,
+                        "text": text,
+                        "transcript": text,
+                        "language": stt_result.get("language", "vi"),
+                        "taskId": task_id,
+                        "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    }
+
+                    if segment_id and data.get("notifyBackendHttp", False):
+                        try:
+                            send_transcript_to_backend(segment_id=segment_id, text=text)
+                        except Exception:
+                            pass
+
+                    task_result["success"] = True
+                    task_result["payload"] = res_payload
+                finally:
+                    if os.path.exists(temp_file_path):
+                        try:
+                            os.remove(temp_file_path)
+                        except Exception:
+                            pass
 
         except Exception as e:
             print(f"[x] [RabbitMQ STT] LỖI XỬ LÝ TASK {task_id}: {e}")
             task_result["error"] = e
-        finally:
-            if temp_file_path and os.path.exists(temp_file_path):
-                try:
-                    os.remove(temp_file_path)
-                except Exception:
-                    pass
 
-    # Chạy xử lý trong Thread riêng biệt
+    # Chạy xử lý trong Thread riêng biệt để liên tục giữ Heartbeat RabbitMQ
     worker_thread = threading.Thread(target=run_worker, name=f"STTWorker-{task_id}")
     worker_thread.start()
 
-    # Trong khi thread đang chạy, liên tục giữ kết nối RabbitMQ và xử lý Heartbeat
     while worker_thread.is_alive():
         try:
             ch.connection.sleep(1.0)
@@ -102,16 +242,70 @@ def process_message(ch, method, properties, body):
 
     worker_thread.join()
 
-    # Xác nhận ACK hoặc NACK trên luồng chính
+    # Xác định queue trả kết quả
+    try:
+        data_body = json.loads(body) if isinstance(body, (str, bytes)) else {}
+    except Exception:
+        data_body = {}
+
+    target_result_queue = (
+        data_body.get("sttResultQueue")
+        or data_body.get("resultQueue")
+        or (properties.reply_to if properties and properties.reply_to else None)
+        or os.getenv("RABBITMQ_QUEUE_STT_RESULT", "stt-audio-result")
+    )
+
     try:
         if task_result["success"]:
-            print(f"[v] [RabbitMQ STT] Gửi xác nhận hoàn tất (ACK) Task ID: {task_id}")
+            try:
+                ch.queue_declare(queue=target_result_queue, durable=True)
+            except Exception:
+                pass
+
+            ch.basic_publish(
+                exchange='',
+                routing_key=target_result_queue,
+                body=json.dumps(task_result["payload"], ensure_ascii=False),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                    content_type="application/json"
+                )
+            )
+            print(f"[v] [RabbitMQ STT] Đã đẩy kết quả hoàn tất vào Queue '{target_result_queue}' cho Task ID: {task_id}")
             ch.basic_ack(delivery_tag=method.delivery_tag)
         else:
-            print(f"[!] [RabbitMQ STT] Từ chối task lỗi (NACK, requeue=False) Task ID: {task_id}")
+            err_payload = {
+                "status": "failed",
+                "audioUploadId": audio_upload_id,
+                "audio_upload_id": audio_upload_id,
+                "taskId": task_id,
+                "error": str(task_result["error"]),
+                "failedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            }
+            try:
+                ch.queue_declare(queue=target_result_queue, durable=True)
+            except Exception:
+                pass
+
+            ch.basic_publish(
+                exchange='',
+                routing_key=target_result_queue,
+                body=json.dumps(err_payload, ensure_ascii=False),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                    content_type="application/json"
+                )
+            )
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+    except Exception as ack_err:
+        print(f"[x] [RabbitMQ STT] Lỗi khi gửi ACK / Result: {ack_err}")
+        try:
             ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
-    except Exception as e:
-        print(f"[x] [RabbitMQ STT] Lỗi khi gửi ACK/NACK: {e}")
+        except Exception:
+            pass
+
 
 def main():
     while True:
@@ -130,10 +324,14 @@ def main():
             channel = connection.channel()
 
             channel.queue_declare(queue=QUEUE_NAME, durable=True)
+            channel.queue_declare(queue=RABBITMQ_QUEUE_STT_RESULT, durable=True)
+
             channel.basic_qos(prefetch_count=1)
             channel.basic_consume(queue=QUEUE_NAME, on_message_callback=process_message)
 
-            print(f"[*] [RabbitMQ STT] SẴN SÀNG! Đang lắng nghe queue '{QUEUE_NAME}'...")
+            print(f"[*] [RabbitMQ STT] SẴN SÀNG!")
+            print(f"    - Lắng nghe task từ Queue: '{QUEUE_NAME}'")
+            print(f"    - Trả kết quả về Queue:     '{RABBITMQ_QUEUE_STT_RESULT}'")
             channel.start_consuming()
         except pika.exceptions.AMQPConnectionError as e:
             print(f"[!] [RabbitMQ STT] Mất kết nối ({e}). Tự động thử lại sau 5 giây...")
@@ -142,10 +340,12 @@ def main():
             print(f"[!] [RabbitMQ STT] Lỗi ({e}). Tự động thử lại sau 5 giây...")
             time.sleep(5)
 
+
 def start_worker_thread():
     t = threading.Thread(target=main, daemon=True, name="SpeechToTextRabbitMQWorker")
     t.start()
     return t
+
 
 if __name__ == "__main__":
     main()

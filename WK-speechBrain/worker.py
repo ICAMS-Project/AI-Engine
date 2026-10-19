@@ -1,86 +1,81 @@
 import os
 import json
 import time
+import uuid
+import threading
 import pika
 import requests
 from dotenv import load_dotenv
+from speech_utils import (
+    get_embedding, 
+    download_audio_from_url, 
+    identify_speaker_from_embedding, 
+    extract_speaker_candidates
+)
 
-# 0. Nạp toàn bộ cấu hình từ file .env
 load_dotenv()
 
-# 1. Cấu hình URL gọi AI (Logic xử lý URL linh hoạt)
-BASE_AI_URL = os.getenv('WK_VOICE_URL', 'http://127.0.0.1')
-PORT = os.getenv('PORT', '8000')
+# Cấu hình mạng & RabbitMQ
+RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', '100.103.219.4')
+RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
+RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'admin')
+RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '123@123AbcTH')
 
-BACKEND_URL = os.getenv('BACKEND_URL', 'http://192.168.1.17:8080')
-
-# 2. Cấu hình RabbitMQ
-RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', '192.168.1.130')
+# 1. Voice Embedding Profile Queues
 QUEUE_NAME = os.getenv('QUEUE_NAME', 'embedding-audio')
 RESULT_QUEUE_NAME = os.getenv('RESULT_QUEUE_NAME', 'embedding-audio-result')
-RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'guest')
-RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', 'guest')
-RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
 
-def process_message(ch, method, properties, body):
+# 2. Speaker Identification Queues
+QUEUE_NAME_IDENTIFICATION = os.getenv('QUEUE_NAME_IDENTIFICATION', 'Identification')
+RESULT_QUEUE_NAME_IDENTIFICATION = os.getenv('RESULT_QUEUE_NAME_Identification', 'Identification-result')
+
+BASE_AI_URL = os.getenv('WK_VOICE_URL', 'http://127.0.0.1:7894')
+
+
+def process_embedding_message(ch, method, properties, body):
+    """Xử lý task trích xuất Voice Sample Embedding cho Profile người dùng"""
     sample_id = "unknown"
-    try:
-        load_dotenv(override=True)
-        data = json.loads(body)
-        print(f"\n[*] Nhận task mới từ queue '{QUEUE_NAME}': {data}")
+    task_result = {"success": False, "error": None, "payload": None}
 
-        # Trích xuất sample_id linh hoạt từ nhiều định dạng key có thể có của Backend
-        sample_id = (
-            data.get("sample_id")
-            or data.get("id")
-            or data.get("voice_sample_id")
-            or data.get("voiceSampleId")
-            or data.get("sampleId")
-            or data.get("profileId")
-            or data.get("profile_id")
-        )
-        
-        # Trích xuất link tải âm thanh
-        file_url = (
-            data.get("file_url")
-            or data.get("audio_url")
-            or data.get("url")
-            or (data.get("storageObject", {}).get("url") if isinstance(data.get("storageObject"), dict) else None)
-        )
-        
-        print(f"[*] Đang xử lý Task ID: {sample_id}")
-
-        # Bước 1: Tải file audio từ NAS
-        print(f"[-] Đang tải file từ: {file_url}")
-        audio_res = requests.get(file_url, timeout=30)
-        audio_res.raise_for_status()
-        
-        # Bước 2: Trích xuất embedding bằng SpeechBrain
-        print(f"[-] Đang trích xuất Voice Embedding...")
-        embedding = None
+    def run_worker():
+        nonlocal sample_id
+        temp_file = None
         try:
-            from speech_utils import get_embedding
-            temp_file = f"temp_worker_{sample_id}.wav"
-            with open(temp_file, "wb") as f:
-                f.write(audio_res.content)
-            try:
-                embedding = get_embedding(temp_file)
-            finally:
-                if os.path.exists(temp_file):
-                    os.remove(temp_file)
-        except Exception as direct_err:
-            print(f"[!] Trích xuất trực tiếp gặp lỗi ({direct_err}), fallback qua FastAPI ({WK_VOICE_URL})...")
-            files = {'file': ('audio.wav', audio_res.content, 'audio/wav')}
-            ai_res = requests.post(WK_VOICE_URL, files=files, timeout=60)
-            ai_res.raise_for_status()
-            ai_data = ai_res.json()
-            embedding = ai_data.get('embedding')
-            
-        # Bước 3: Đẩy kết quả vào Result Queue (Message Queue Architecture)
-        if embedding:
-            target_result_queue = (properties.reply_to if properties and properties.reply_to else None) or os.getenv('RESULT_QUEUE_NAME', 'embedding-audio-result')
-            
-            result_payload = {
+            load_dotenv(override=True)
+            data = json.loads(body)
+            print(f"\n[*] [RabbitMQ Embedding] Nhận task mới từ queue '{QUEUE_NAME}': {data}")
+
+            sample_id = (
+                data.get("profileId")
+                or data.get("profile_id")
+                or data.get("sample_id")
+                or data.get("id")
+                or data.get("voice_sample_id")
+                or data.get("voiceSampleId")
+                or data.get("sampleId")
+            )
+
+            file_url = (
+                data.get("file_url")
+                or data.get("audio_url")
+                or data.get("url")
+                or (data.get("storageObject", {}).get("url") if isinstance(data.get("storageObject"), dict) else None)
+            )
+
+            print(f"[*] [RabbitMQ Embedding] Đang xử lý Task Profile ID: {sample_id} | URL: {file_url}")
+
+            if not file_url:
+                raise ValueError("Không tìm thấy 'file_url' hoặc 'url' hợp lệ trong message.")
+
+            # Tải audio và trích xuất vector embedding
+            temp_file = f"temp_emb_{sample_id}_{uuid.uuid4().hex[:6]}.wav"
+            download_audio_from_url(file_url, temp_file)
+            embedding = get_embedding(temp_file)
+
+            if not embedding:
+                raise RuntimeError("Không trích xuất được embedding từ âm thanh.")
+
+            res_payload = {
                 "status": "success",
                 "profileId": sample_id,
                 "profile_id": sample_id,
@@ -96,100 +91,546 @@ def process_message(ch, method, properties, body):
                 "sampleStatus": "completed",
                 "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             }
-            
-            # Đảm bảo queue kết quả bền vững (durable)
-            ch.queue_declare(queue=target_result_queue, durable=True)
-            
-            # Đẩy kết quả vào RabbitMQ
-            ch.basic_publish(
-                exchange='',
-                routing_key=target_result_queue,
-                body=json.dumps(result_payload),
-                properties=pika.BasicProperties(
-                    delivery_mode=2,  # Persistent message
-                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
-                    content_type="application/json"
-                )
-            )
-            print(f"[v] HOÀN TẤT: Đã đẩy kết quả vào Queue '{target_result_queue}' cho ID {sample_id}")
-            ch.basic_ack(delivery_tag=method.delivery_tag)
-        else:
-            raise Exception("Không trích xuất được embedding từ âm thanh.")
 
-    except Exception as e:
-        err_res = getattr(e, 'response', None)
-        detail = err_res.text if err_res is not None else ""
-        print(f"[x] LỖI XỬ LÝ TASK {sample_id}: {e} {detail}")
-        
-        # Báo cáo trạng thái thất bại vào Result Queue để Backend biết
+            task_result["success"] = True
+            task_result["payload"] = res_payload
+            print(f"[v] [RabbitMQ Embedding] Trích xuất thành công vector 192-dim cho Profile ID: {sample_id}")
+
+        except Exception as e:
+            print(f"[x] [RabbitMQ Embedding] LỖI Profile ID {sample_id}: {e}")
+            task_result["error"] = e
+        finally:
+            if temp_file and os.path.exists(temp_file):
+                try:
+                    os.remove(temp_file)
+                except Exception:
+                    pass
+
+    # Chạy inference trong Thread riêng để duy trì Heartbeat
+    w_th = threading.Thread(target=run_worker, name=f"EmbWorker-{sample_id}")
+    w_th.start()
+    while w_th.is_alive():
         try:
-            target_result_queue = (properties.reply_to if properties and properties.reply_to else None) or os.getenv('RESULT_QUEUE_NAME', 'embedding-audio-result')
-            error_payload = {
-                "status": "failed",
-                "profileId": sample_id,
-                "profile_id": sample_id,
-                "sample_id": sample_id,
-                "id": sample_id,
-                "error": str(e),
-                "sampleStatus": "failed",
-                "failedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-            }
-            ch.queue_declare(queue=target_result_queue, durable=True)
+            ch.connection.sleep(1.0)
+        except Exception:
+            break
+    w_th.join()
+
+    target_queue = (
+        (properties.reply_to if properties and properties.reply_to else None) 
+        or os.getenv('RESULT_QUEUE_NAME', 'embedding-audio-result')
+    )
+
+    try:
+        if task_result["success"]:
+            if target_queue == RESULT_QUEUE_NAME:
+                try:
+                    ch.queue_declare(queue=RESULT_QUEUE_NAME, durable=True)
+                except Exception:
+                    pass
+
             ch.basic_publish(
                 exchange='',
-                routing_key=target_result_queue,
-                body=json.dumps(error_payload),
+                routing_key=target_queue,
+                body=json.dumps(task_result["payload"], ensure_ascii=False),
                 properties=pika.BasicProperties(
                     delivery_mode=2,
                     correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
                     content_type="application/json"
                 )
             )
-            print(f"[-] Đã gửi báo lỗi vào Queue '{target_result_queue}' cho ID {sample_id}")
-        except Exception as pub_err:
-            print(f"[!] Lỗi khi gửi error payload vào result queue: {pub_err}")
+            print(f"[v] [RabbitMQ Embedding] Đã đẩy kết quả vào Queue '{target_queue}' cho ID {sample_id}")
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+        else:
+            err_payload = {
+                "status": "failed",
+                "profileId": sample_id,
+                "profile_id": sample_id,
+                "id": sample_id,
+                "error": str(task_result["error"]),
+                "sampleStatus": "failed",
+                "failedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            }
+            if target_queue == RESULT_QUEUE_NAME:
+                try:
+                    ch.queue_declare(queue=RESULT_QUEUE_NAME, durable=True)
+                except Exception:
+                    pass
 
-        # Xác nhận để tránh nghẽn hàng đợi vì kết quả đã được gửi về result queue
-        ch.basic_ack(delivery_tag=method.delivery_tag)
+            ch.basic_publish(
+                exchange='',
+                routing_key=target_queue,
+                body=json.dumps(err_payload, ensure_ascii=False),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                    content_type="application/json"
+                )
+            )
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+    except Exception as e:
+        print(f"[x] Lỗi ACK Embedding: {e}")
+        try:
+            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+        except Exception:
+            pass
+
+
+def process_identification_message(ch, method, properties, body):
+    """
+    Xử lý task Nhận diện người nói (Speaker Identification):
+    Hỗ trợ 2 chế độ:
+    1. BATCH MODE (Cấu trúc chuẩn mới): 1 message chứa meetingId, audioUploadId, mảng segments (VD: 90 segments), mảng profiles.
+       Worker duyệt từng segment (tải file nhỏ từ meeting-diarize), nhận diện và trả về kết quả gom cụm vào queue 'Identification-result'.
+    2. SINGLE SEGMENT MODE: 1 message cho 1 segment đơn lẻ (tương thích ngược).
+    """
+    task_id = "unknown"
+    audio_upload_id = None
+    task_result = {"success": False, "error": None, "payload": None}
+
+    def run_identification():
+        nonlocal task_id, audio_upload_id
+        temp_audio_file = None
+        try:
+            load_dotenv(override=True)
+            data = json.loads(body)
+
+            # 1. Trích xuất thông tin định danh cấp tác vụ
+            audio_upload_id = (
+                data.get("audioUploadId")
+                or data.get("audio_upload_id")
+                or data.get("taskId")
+                or data.get("correlationId")
+                or (data.get("audioSegment", {}).get("audioUploadId") if isinstance(data.get("audioSegment"), dict) else None)
+            )
+            meeting_id = data.get("meetingId") or data.get("meeting_id")
+            correlation_id = (
+                (properties.correlation_id if properties and properties.correlation_id else None)
+                or data.get("correlationId")
+                or data.get("taskId")
+                or audio_upload_id
+            )
+            task_id = str(data.get("taskId") or correlation_id or audio_upload_id or uuid.uuid4().hex[:12])
+            threshold = float(data.get("threshold", 0.25))
+
+            # 2. Trích xuất danh sách candidate profiles/speakers
+            raw_candidates = (
+                data.get("profiles")
+                or data.get("speakers")
+                or data.get("speaker_vectors")
+                or data.get("speakerCandidates")
+            )
+            candidates = extract_speaker_candidates(raw_candidates) if raw_candidates else []
+
+            # 3. Phân biệt BATCH MODE hay SINGLE SEGMENT MODE
+            segments_list = data.get("segments")
+
+            if isinstance(segments_list, list) and len(segments_list) > 0:
+                # ========================================================
+                # CHẾ ĐỘ 1: BATCH MODE (Xử lý toàn bộ segments của task)
+                # ========================================================
+                total_segments = len(segments_list)
+                print(f"\n{'='*55}")
+                print(f"[*] [RabbitMQ Identification BATCH] Nhận Upload ID: {audio_upload_id} (Meeting: {meeting_id})")
+                print(f"[*] Tổng số segments: {total_segments} | Candidate profiles: {len(candidates)}")
+                for c in candidates:
+                    print(f"    + Profile: {c.get('speaker_name')} (ID: {c.get('profile_id')}) - {len(c.get('vectors', []))} vector(s)")
+                print(f"{'='*55}")
+
+                processed_segments = []
+                matched_count = 0
+
+                # Nếu không có candidate nào, không cần tải bất kỳ audio nào
+                if len(candidates) == 0:
+                    print(f"[!] Không có candidate profile nào -> Đánh dấu toàn bộ {total_segments} segments là 'Unknown' (bỏ qua download)")
+                    for idx, seg in enumerate(segments_list):
+                        if not isinstance(seg, dict):
+                            continue
+                        seg_copy = dict(seg)
+                        seg_id = seg.get("id") or seg.get("segmentId") or seg.get("audioSegmentId") or f"seg_{idx}"
+                        seg_copy["id"] = seg_id
+                        seg_copy["segmentId"] = seg_id
+                        seg_copy["audioSegmentId"] = seg_id
+                        if audio_upload_id:
+                            seg_copy["audioUploadId"] = audio_upload_id
+                        seg_copy["person"] = "Unknown"
+                        seg_copy["fullName"] = "Unknown"
+                        seg_copy["speaker_name"] = "Unknown"
+                        seg_copy["speakerId"] = None
+                        seg_copy["profileId"] = None
+                        seg_copy["userId"] = None
+                        seg_copy["confidenceScore"] = 0.0
+                        seg_copy["isMatched"] = False
+                        processed_segments.append(seg_copy)
+                else:
+                    for idx, seg in enumerate(segments_list):
+                        if not isinstance(seg, dict):
+                            continue
+
+                        seg_copy = dict(seg)
+                        seg_id = seg.get("id") or seg.get("segmentId") or seg.get("audioSegmentId") or f"seg_{idx}"
+                        seg_url = (
+                            seg.get("url")
+                            or seg.get("fileUrl")
+                            or seg.get("audioUrl")
+                            or (seg.get("storageObject", {}).get("url") if isinstance(seg.get("storageObject"), dict) else None)
+                        )
+
+                        seg_copy["id"] = seg_id
+                        seg_copy["segmentId"] = seg_id
+                        seg_copy["audioSegmentId"] = seg_id
+                        if audio_upload_id:
+                            seg_copy["audioUploadId"] = audio_upload_id
+
+                        if not seg_url:
+                            print(f"[!] Segment {idx+1}/{total_segments} (ID: {seg_id}) không có URL audio -> Bỏ qua")
+                            seg_copy["person"] = "Unknown"
+                            seg_copy["fullName"] = "Unknown"
+                            seg_copy["speaker_name"] = "Unknown"
+                            seg_copy["confidenceScore"] = 0.0
+                            seg_copy["isMatched"] = False
+                            processed_segments.append(seg_copy)
+                            continue
+
+                        file_ext = os.path.splitext(seg_url.split("?")[0])[1] or ".wav"
+                        temp_seg_file = f"temp_identify_seg_{seg_id}_{uuid.uuid4().hex[:6]}{file_ext}"
+
+                        try:
+                            download_audio_from_url(seg_url, temp_seg_file)
+                            seg_embedding = get_embedding(temp_seg_file)
+
+                            match_res = identify_speaker_from_embedding(
+                                segment_embedding=seg_embedding,
+                                speaker_candidates=candidates,
+                                threshold=threshold
+                            )
+
+                            best_spk_id = match_res["best_speaker_id"]
+                            best_spk_name = match_res["best_speaker_name"]
+                            best_score = match_res["best_score"]
+                            is_matched = match_res["is_matched"]
+                            best_profile_id = match_res.get("best_profile_id")
+                            best_user_id = match_res.get("best_user_id")
+                            matched_cand = match_res.get("best_candidate") or next((c for c in candidates if c["speaker_id"] == best_spk_id), {})
+
+                            if is_matched:
+                                matched_count += 1
+                                full_name = matched_cand.get("full_name") or best_spk_name
+                                seg_copy["person"] = full_name
+                                seg_copy["fullName"] = full_name
+                                seg_copy["speaker_name"] = full_name
+                                seg_copy["speakerId"] = best_profile_id or best_spk_id
+                                seg_copy["profileId"] = best_profile_id or best_spk_id
+                                seg_copy["userId"] = best_user_id or matched_cand.get("user_id")
+                                seg_copy["confidenceScore"] = best_score
+                                seg_copy["isMatched"] = True
+                            else:
+                                seg_copy["person"] = "Unknown"
+                                seg_copy["fullName"] = "Unknown"
+                                seg_copy["speaker_name"] = "Unknown"
+                                seg_copy["speakerId"] = None
+                                seg_copy["profileId"] = None
+                                seg_copy["userId"] = None
+                                seg_copy["confidenceScore"] = best_score
+                                seg_copy["isMatched"] = False
+
+                            seg_copy["threshold"] = threshold
+                            print(f"[{idx+1}/{total_segments}] Segment {seg_id} -> {seg_copy['person']} (score: {best_score}, matched: {is_matched})")
+
+                        except Exception as seg_err:
+                            print(f"[x] Lỗi nhận diện segment {seg_id}: {seg_err}")
+                            seg_copy["person"] = "Unknown"
+                            seg_copy["fullName"] = "Unknown"
+                            seg_copy["speaker_name"] = "Unknown"
+                            seg_copy["confidenceScore"] = 0.0
+                            seg_copy["isMatched"] = False
+                            seg_copy["error"] = str(seg_err)
+                        finally:
+                            if os.path.exists(temp_seg_file):
+                                try:
+                                    os.remove(temp_seg_file)
+                                except Exception:
+                                    pass
+
+                        processed_segments.append(seg_copy)
+
+                res_payload = {
+                    "status": "success",
+                    "audioUploadId": audio_upload_id,
+                    "audio_upload_id": audio_upload_id,
+                    "meetingId": meeting_id,
+                    "meeting_id": meeting_id,
+                    "taskId": task_id,
+                    "task_id": task_id,
+                    "correlationId": correlation_id,
+                    "totalSegments": len(processed_segments),
+                    "total_segments": len(processed_segments),
+                    "matchedSegments": matched_count,
+                    "matched_segments": matched_count,
+                    "totalProfiles": len(candidates),
+                    "total_profiles": len(candidates),
+                    "segments": processed_segments,
+                    "results": processed_segments,
+                    "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                }
+
+                task_result["success"] = True
+                task_result["payload"] = res_payload
+                print(f"[v] [RabbitMQ Identification BATCH] Hoàn tất {len(processed_segments)}/{total_segments} segments (Matched: {matched_count})")
+
+            else:
+                # ========================================================
+                # CHẾ ĐỘ 2: SINGLE SEGMENT MODE (Tương thích ngược)
+                # ========================================================
+                segment_id = (
+                    data.get("audioSegmentId")
+                    or data.get("audio-segment-id")
+                    or data.get("audio_segment_id")
+                    or (data.get("audioSegment", {}).get("id") if isinstance(data.get("audioSegment"), dict) else None)
+                    or data.get("segment_id")
+                    or data.get("id")
+                )
+
+                file_url = (
+                    (data.get("audioSegment", {}).get("url") if isinstance(data.get("audioSegment"), dict) else None)
+                    or data.get("audio_url")
+                    or data.get("file_url")
+                    or data.get("url")
+                )
+
+                print(f"\n{'='*50}")
+                print(f"[*] [RabbitMQ Identification SINGLE] Nhận Segment ID: {segment_id} (Upload ID: {audio_upload_id})")
+                print(f"[*] Audio URL: {file_url}")
+                print(f"[*] Số lượng candidate profiles: {len(candidates)}")
+                print(f"{'='*50}")
+
+                if len(candidates) == 0:
+                    print(f"[!] Không có candidate nào -> Trả về Unknown ngay (bỏ qua download).")
+                    res_payload = {
+                        "status": "success",
+                        "audioUploadId": audio_upload_id,
+                        "audio_upload_id": audio_upload_id,
+                        "audioSegmentId": segment_id,
+                        "audio_segment_id": segment_id,
+                        "segment_id": segment_id,
+                        "id": segment_id,
+                        "speakerId": None,
+                        "profileId": None,
+                        "userId": None,
+                        "person": "Unknown",
+                        "fullName": "Unknown",
+                        "confidenceScore": 0.0,
+                        "confidence_score": 0.0,
+                        "isMatched": False,
+                        "is_matched": False,
+                        "threshold": threshold,
+                        "ranking": [],
+                        "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    }
+                    task_result["success"] = True
+                    task_result["payload"] = res_payload
+                else:
+                    if not file_url:
+                        raise ValueError(f"Message Identification không chứa 'file_url' hoặc 'url' hợp lệ: {data}")
+
+                    file_ext = os.path.splitext(file_url.split("?")[0])[1] or ".wav"
+                    temp_audio_file = f"temp_identify_{segment_id}_{uuid.uuid4().hex[:8]}{file_ext}"
+
+                    try:
+                        download_audio_from_url(file_url, temp_audio_file)
+                        segment_embedding = get_embedding(temp_audio_file)
+
+                        match_result = identify_speaker_from_embedding(
+                            segment_embedding=segment_embedding,
+                            speaker_candidates=candidates,
+                            threshold=threshold
+                        )
+                        best_speaker_id = match_result["best_speaker_id"]
+                        best_speaker_name = match_result["best_speaker_name"]
+                        confidence_score = match_result["best_score"]
+                        is_matched = match_result["is_matched"]
+                        ranking = match_result.get("ranking", [])
+                        best_profile_id = match_result.get("best_profile_id")
+                        best_user_id = match_result.get("best_user_id")
+
+                        res_payload = {
+                            "status": "success",
+                            "audioUploadId": audio_upload_id,
+                            "audio_upload_id": audio_upload_id,
+                            "audioSegmentId": segment_id,
+                            "audio_segment_id": segment_id,
+                            "segment_id": segment_id,
+                            "id": segment_id,
+                            "speakerId": best_profile_id if is_matched else None,
+                            "speaker_id": best_profile_id if is_matched else None,
+                            "profileId": best_profile_id if is_matched else None,
+                            "userId": best_user_id if is_matched else None,
+                            "person": best_speaker_name if is_matched else "Unknown",
+                            "fullName": best_speaker_name if is_matched else None,
+                            "speaker_name": best_speaker_name if is_matched else None,
+                            "confidenceScore": confidence_score,
+                            "confidence_score": confidence_score,
+                            "isMatched": is_matched,
+                            "is_matched": is_matched,
+                            "threshold": threshold,
+                            "ranking": ranking,
+                            "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                        }
+                        task_result["success"] = True
+                        task_result["payload"] = res_payload
+                        print(f"[v] [RabbitMQ Identification SINGLE] Segment {segment_id} -> {res_payload['person']} (score: {confidence_score}, matched: {is_matched})")
+                    finally:
+                        if temp_audio_file and os.path.exists(temp_audio_file):
+                            try:
+                                os.remove(temp_audio_file)
+                            except Exception:
+                                pass
+
+        except Exception as e:
+            print(f"[x] [RabbitMQ Identification] Lỗi task {task_id}: {e}")
+            task_result["error"] = e
+
+    # Chạy inference trong Thread riêng để duy trì RabbitMQ Heartbeat
+    worker_th = threading.Thread(target=run_identification, name=f"IdentifyWorker-{task_id}")
+    worker_th.start()
+    while worker_th.is_alive():
+        try:
+            ch.connection.sleep(1.0)
+        except Exception:
+            break
+    worker_th.join()
+
+    # Xác định queue trả kết quả
+    try:
+        data_body = json.loads(body) if isinstance(body, (str, bytes)) else {}
+    except Exception:
+        data_body = {}
+
+    target_result_queue = (
+        data_body.get("resultQueue")
+        or data_body.get("result_queue")
+        or (properties.reply_to if properties and properties.reply_to else None)
+        or os.getenv("RESULT_QUEUE_NAME_Identification", "Identification-result")
+    )
+
+    try:
+        if task_result["success"]:
+            try:
+                ch.queue_declare(queue=target_result_queue, durable=True)
+            except Exception:
+                pass
+
+            ch.basic_publish(
+                exchange='',
+                routing_key=target_result_queue,
+                body=json.dumps(task_result["payload"], ensure_ascii=False),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                    content_type="application/json"
+                )
+            )
+            print(f"[v] [RabbitMQ Identification] Đã đẩy kết quả vào Queue '{target_result_queue}' cho Task ID: {task_id}")
+
+            # Đẩy tiếp task sang Queue của STT để chạy tiếp việc Speech-To-Text
+            stt_queue = os.getenv("QUEUE_NAME_STT", "stt-audio")
+            try:
+                ch.queue_declare(queue=stt_queue, durable=True)
+                ch.basic_publish(
+                    exchange='',
+                    routing_key=stt_queue,
+                    body=json.dumps(task_result["payload"], ensure_ascii=False),
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,
+                        correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                        content_type="application/json"
+                    )
+                )
+                print(f"[v] [RabbitMQ Identification -> STT] Đã đẩy task sang Queue '{stt_queue}' để chạy tiếp việc STT.")
+            except Exception as fwd_err:
+                print(f"[!] Không thể đẩy task sang STT queue '{stt_queue}': {fwd_err}")
+
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+        else:
+            err_payload = {
+                "status": "failed",
+                "audioUploadId": audio_upload_id,
+                "audio_upload_id": audio_upload_id,
+                "taskId": task_id,
+                "error": str(task_result["error"]),
+                "failedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            }
+            try:
+                ch.queue_declare(queue=target_result_queue, durable=True)
+            except Exception:
+                pass
+
+            ch.basic_publish(
+                exchange='',
+                routing_key=target_result_queue,
+                body=json.dumps(err_payload, ensure_ascii=False),
+                properties=pika.BasicProperties(
+                    delivery_mode=2,
+                    correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                    content_type="application/json"
+                )
+            )
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+    except Exception as ack_err:
+        print(f"[x] Lỗi ACK Identification: {ack_err}")
+        try:
+            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=False)
+        except Exception:
+            pass
+
 
 def main():
     while True:
         try:
-            print(f"[*] Kết nối RabbitMQ tại {RABBITMQ_HOST}:{RABBITMQ_PORT}...")
+            print(f"[*] [RabbitMQ SpeechBrain] Kết nối tới {RABBITMQ_HOST}:{RABBITMQ_PORT}...")
             credentials = pika.PlainCredentials(RABBITMQ_USER, RABBITMQ_PASSWORD)
             conn_params = pika.ConnectionParameters(
                 host=RABBITMQ_HOST, 
                 port=RABBITMQ_PORT, 
                 credentials=credentials,
-                heartbeat=60
+                heartbeat=60,
+                blocked_connection_timeout=300
             )
             
             connection = pika.BlockingConnection(conn_params)
             channel = connection.channel()
             
-            # Khai báo cả Task Queue (in) và Result Queue (out)
+            # Khai báo các hàng đợi
             channel.queue_declare(queue=QUEUE_NAME, durable=True)
             channel.queue_declare(queue=RESULT_QUEUE_NAME, durable=True)
+            channel.queue_declare(queue=QUEUE_NAME_IDENTIFICATION, durable=True)
+            channel.queue_declare(queue=RESULT_QUEUE_NAME_IDENTIFICATION, durable=True)
             
-            # Chỉ nhận 1 task tại 1 thời điểm, đảm bảo không bị quá tải
+            # Mỗi thời điểm chỉ lấy 1 message để tránh nghẽn RAM / GPU
             channel.basic_qos(prefetch_count=1)
-            channel.basic_consume(queue=QUEUE_NAME, on_message_callback=process_message)
+
+            # Lắng nghe cả 2 queue: Embedding và Identification
+            channel.basic_consume(queue=QUEUE_NAME, on_message_callback=process_embedding_message)
+            channel.basic_consume(queue=QUEUE_NAME_IDENTIFICATION, on_message_callback=process_identification_message)
             
-            print(f"[*] SẴN SÀNG! Đang nghe queue '{QUEUE_NAME}', kết quả trả về '{RESULT_QUEUE_NAME}'...")
+            print(f"[*] [RabbitMQ SpeechBrain] SẴN SÀNG!")
+            print(f"    1. Task Profile: '{QUEUE_NAME}' -> Trả về '{RESULT_QUEUE_NAME}'")
+            print(f"    2. Task Identification: '{QUEUE_NAME_IDENTIFICATION}' -> Trả về '{RESULT_QUEUE_NAME_IDENTIFICATION}'")
             channel.start_consuming()
+
         except pika.exceptions.AMQPConnectionError as e:
-            print(f"[!] Mất kết nối RabbitMQ ({e}). Thử lại sau 5 giây...")
+            print(f"[!] [RabbitMQ SpeechBrain] Mất kết nối ({e}). Thử lại sau 5 giây...")
             time.sleep(5)
         except Exception as e:
-            print(f"[!] Lỗi không xác định: {e}. Thử lại sau 5 giây...")
+            print(f"[!] [RabbitMQ SpeechBrain] Lỗi ({e}). Thử lại sau 5 giây...")
             time.sleep(5)
 
+
 def start_worker_thread():
-    import threading
-    t = threading.Thread(target=main, daemon=True, name="RabbitMQWorker")
+    t = threading.Thread(target=main, daemon=True, name="SpeechBrainRabbitMQWorker")
     t.start()
     return t
 
+
 if __name__ == '__main__':
     main()
-

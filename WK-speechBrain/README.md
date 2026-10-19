@@ -103,17 +103,25 @@ RABBITMQ_USER=admin
 RABBITMQ_PASSWORD=...
 RABBITMQ_PORT=5672
 
-# Hàng đợi (Queue)
+# Hàng đợi Task 1: Voice Sample Embedding Profile
 QUEUE_NAME=embedding-audio
 RESULT_QUEUE_NAME=embedding-audio-result
+
+# Hàng đợi Task 2: Speaker Identification cho từng Segment
+QUEUE_NAME_IDENTIFICATION=Identification
+RESULT_QUEUE_NAME_Identification=Identification-result
 ```
 
 ---
 
 ## 4. Kiểm thử luồng 2 chiều (End-to-End)
 
-Chạy script test để bắn task và hứng kết quả ngay lập tức:
-
+1. Kiểm thử trích xuất vector mẫu giọng nói:
 ```bash
 ./venv/bin/python test_rabbitmq.py
+```
+
+2. Kiểm thử nhận diện người nói (Speaker Identification):
+```bash
+./venv/bin/python test_rabbitmq_identification.py
 ```

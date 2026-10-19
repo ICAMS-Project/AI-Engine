@@ -1,4 +1,5 @@
 import os
+import uuid
 import subprocess
 import tempfile
 import torch
@@ -94,13 +95,116 @@ def compute_cosine_similarity(vec1, vec2) -> float:
     return float(sim.item())
 
 
+def extract_speaker_candidates(raw_speakers) -> list:
+    """
+    Trích xuất danh sách candidate speakers/profiles và embedding vectors từ JSON Backend:
+    Hỗ trợ:
+    - profiles[]: profileId, userId, fullName/name, embedding
+    - speakers[].speaker.voiceSamples[].embedding
+    - speakers[].voiceSamples[].embedding
+    - direct embedding list / dictionary {speaker_id: [vectors]}
+    """
+    candidates = []
+    if isinstance(raw_speakers, list):
+        for item in raw_speakers:
+            if not isinstance(item, dict):
+                continue
+
+            spk_info = item.get("speaker") if isinstance(item.get("speaker"), dict) else {}
+            spk_id = (
+                item.get("profileId")
+                or item.get("speakerId")
+                or item.get("userId")
+                or spk_info.get("id")
+                or item.get("id")
+            )
+            profile_id = item.get("profileId") or spk_info.get("id") or item.get("id")
+            user_id = item.get("userId") or spk_info.get("userId")
+            spk_name = (
+                item.get("fullName")
+                or item.get("name")
+                or spk_info.get("fullName")
+                or spk_info.get("name")
+                or f"Speaker_{spk_id}"
+            )
+
+            vectors = []
+
+            # 1. Cấu trúc chuẩn từ NestJS: speaker.voiceSamples[].embedding
+            voice_samples = spk_info.get("voiceSamples") or item.get("voiceSamples")
+            if isinstance(voice_samples, list):
+                for vs in voice_samples:
+                    if isinstance(vs, dict) and vs.get("embedding"):
+                        emb = vs.get("embedding")
+                        if isinstance(emb, list) and len(emb) > 0:
+                            vectors.append(emb)
+
+            # 2. Dạng phẳng từ profiles[]: item['embedding'] hoặc item['vector']
+            if not vectors:
+                direct_emb = item.get("embedding") or item.get("vector") or item.get("embeddings")
+                if direct_emb and isinstance(direct_emb, list):
+                    if len(direct_emb) > 0 and isinstance(direct_emb[0], list):
+                        vectors.extend(direct_emb)
+                    else:
+                        vectors.append(direct_emb)
+
+            # 3. Dự phòng nếu chưa có vector nhưng có link audio mẫu giọng nói
+            if not vectors:
+                audio_url = (
+                    item.get("url")
+                    or item.get("fileUrl")
+                    or item.get("voiceUrl")
+                    or (item.get("storageObject", {}).get("url") if isinstance(item.get("storageObject"), dict) else None)
+                )
+                if audio_url:
+                    try:
+                        temp_pf = f"temp_profile_{spk_id}_{uuid.uuid4().hex[:6]}.wav"
+                        download_audio_from_url(audio_url, temp_pf)
+                        emb = get_embedding(temp_pf)
+                        if emb and isinstance(emb, list):
+                            vectors.append(emb)
+                        if os.path.exists(temp_pf):
+                            os.remove(temp_pf)
+                    except Exception as e_emb:
+                        print(f"[!] Không thể lấy embedding từ voice URL cho profile {spk_id}: {e_emb}")
+
+            if spk_id is not None and vectors:
+                candidates.append({
+                    "speaker_id": spk_id,
+                    "profile_id": profile_id,
+                    "user_id": user_id,
+                    "speaker_name": spk_name,
+                    "full_name": spk_name,
+                    "email": item.get("email"),
+                    "vectors": vectors,
+                    "candidate_obj": item
+                })
+
+    elif isinstance(raw_speakers, dict):
+        for spk_id, emb in raw_speakers.items():
+            if isinstance(emb, list) and len(emb) > 0:
+                vectors = emb if isinstance(emb[0], list) else [emb]
+                candidates.append({
+                    "speaker_id": spk_id,
+                    "profile_id": spk_id,
+                    "user_id": None,
+                    "speaker_name": f"Speaker_{spk_id}",
+                    "full_name": f"Speaker_{spk_id}",
+                    "email": None,
+                    "vectors": vectors,
+                    "candidate_obj": {}
+                })
+
+    return candidates
+
+
 def identify_speaker_from_embedding(segment_embedding: list, speaker_candidates: list, threshold: float = 0.25) -> dict:
     """
     So sánh vector của đoạn audio với danh sách vector của các speaker bằng Cosine Similarity.
     :param segment_embedding: Vector 192 chiều của đoạn audio cần nhận diện
     :param speaker_candidates: Danh sách candidate (dạng dict hoặc tuple)
     :param threshold: Ngưỡng tương đồng cosine (mặc định 0.25 cho ECAPA-TDNN)
-    :return: dict gồm best_speaker_id, best_speaker_name, best_score, is_matched, ranking
+    :return: dict gồm best_speaker_id, best_speaker_name, best_profile_id, best_user_id, best_score, is_matched, ranking
     """
     if not speaker_candidates:
         raise ValueError("Danh sách vector speaker rỗng, không thể so sánh.")
@@ -112,10 +216,16 @@ def identify_speaker_from_embedding(segment_embedding: list, speaker_candidates:
         if isinstance(item, dict):
             spk_id = item.get("speaker_id")
             spk_name = item.get("speaker_name") or f"Speaker_{spk_id}"
+            profile_id = item.get("profile_id") or spk_id
+            user_id = item.get("user_id")
+            full_name = item.get("full_name") or spk_name
             vectors = item.get("vectors", [])
         elif isinstance(item, (list, tuple)):
             spk_id = item[0]
             spk_name = f"Speaker_{spk_id}"
+            profile_id = spk_id
+            user_id = None
+            full_name = spk_name
             vectors = item[1]
         else:
             continue
@@ -130,7 +240,11 @@ def identify_speaker_from_embedding(segment_embedding: list, speaker_candidates:
         max_sim = float(torch.max(sims).item())
         scored_speakers.append({
             "speaker_id": spk_id,
+            "profile_id": profile_id,
+            "user_id": user_id,
             "speaker_name": spk_name,
+            "full_name": full_name,
+            "candidate": item,
             "score": round(max_sim, 4)
         })
 
@@ -144,12 +258,18 @@ def identify_speaker_from_embedding(segment_embedding: list, speaker_candidates:
     best_score = best["score"]
     best_speaker_id = best["speaker_id"]
     best_speaker_name = best["speaker_name"]
+    best_profile_id = best.get("profile_id")
+    best_user_id = best.get("user_id")
+    best_candidate = best.get("candidate", {})
 
     is_matched = bool(threshold is None or best_score >= threshold)
 
     return {
         "best_speaker_id": best_speaker_id,
         "best_speaker_name": best_speaker_name,
+        "best_profile_id": best_profile_id,
+        "best_user_id": best_user_id,
+        "best_candidate": best_candidate,
         "best_score": best_score,
         "is_matched": is_matched,
         "ranking": scored_speakers
