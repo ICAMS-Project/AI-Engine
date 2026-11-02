@@ -10,7 +10,8 @@ from speech_utils import (
     get_embedding, 
     download_audio_from_url, 
     identify_speaker_from_embedding, 
-    extract_speaker_candidates
+    extract_speaker_candidates,
+    slice_segment_audio_ffmpeg
 )
 
 load_dotenv()
@@ -263,96 +264,171 @@ def process_identification_message(ch, method, properties, body):
                         seg_copy["isMatched"] = False
                         processed_segments.append(seg_copy)
                 else:
-                    for idx, seg in enumerate(segments_list):
-                        if not isinstance(seg, dict):
-                            continue
+                    audio_cache = {}
+                    consecutive_download_errors = 0
 
-                        seg_copy = dict(seg)
-                        seg_id = seg.get("id") or seg.get("segmentId") or seg.get("audioSegmentId") or f"seg_{idx}"
-                        seg_url = (
-                            seg.get("url")
-                            or seg.get("fileUrl")
-                            or seg.get("audioUrl")
-                            or (seg.get("storageObject", {}).get("url") if isinstance(seg.get("storageObject"), dict) else None)
-                        )
+                    try:
+                        for idx, seg in enumerate(segments_list):
+                            if not isinstance(seg, dict):
+                                continue
 
-                        seg_copy["id"] = seg_id
-                        seg_copy["segmentId"] = seg_id
-                        seg_copy["audioSegmentId"] = seg_id
-                        if audio_upload_id:
-                            seg_copy["audioUploadId"] = audio_upload_id
-
-                        if not seg_url:
-                            print(f"[!] Segment {idx+1}/{total_segments} (ID: {seg_id}) không có URL audio -> Bỏ qua")
-                            seg_copy["person"] = "Unknown"
-                            seg_copy["fullName"] = "Unknown"
-                            seg_copy["speaker_name"] = "Unknown"
-                            seg_copy["confidenceScore"] = 0.0
-                            seg_copy["isMatched"] = False
-                            processed_segments.append(seg_copy)
-                            continue
-
-                        file_ext = os.path.splitext(seg_url.split("?")[0])[1] or ".wav"
-                        temp_seg_file = f"temp_identify_seg_{seg_id}_{uuid.uuid4().hex[:6]}{file_ext}"
-
-                        try:
-                            download_audio_from_url(seg_url, temp_seg_file)
-                            seg_embedding = get_embedding(temp_seg_file)
-
-                            match_res = identify_speaker_from_embedding(
-                                segment_embedding=seg_embedding,
-                                speaker_candidates=candidates,
-                                threshold=threshold
+                            seg_copy = dict(seg)
+                            seg_id = seg.get("id") or seg.get("segmentId") or seg.get("audioSegmentId") or f"seg_{idx}"
+                            seg_url = (
+                                seg.get("url")
+                                or seg.get("fileUrl")
+                                or seg.get("audioUrl")
+                                or (seg.get("storageObject", {}).get("url") if isinstance(seg.get("storageObject"), dict) else None)
                             )
 
-                            best_spk_id = match_res["best_speaker_id"]
-                            best_spk_name = match_res["best_speaker_name"]
-                            best_score = match_res["best_score"]
-                            is_matched = match_res["is_matched"]
-                            best_profile_id = match_res.get("best_profile_id")
-                            best_user_id = match_res.get("best_user_id")
-                            matched_cand = match_res.get("best_candidate") or next((c for c in candidates if c["speaker_id"] == best_spk_id), {})
+                            seg_copy["id"] = seg_id
+                            seg_copy["segmentId"] = seg_id
+                            seg_copy["audioSegmentId"] = seg_id
+                            if audio_upload_id:
+                                seg_copy["audioUploadId"] = audio_upload_id
 
-                            if is_matched:
-                                matched_count += 1
-                                full_name = matched_cand.get("full_name") or best_spk_name
-                                seg_copy["person"] = full_name
-                                seg_copy["fullName"] = full_name
-                                seg_copy["speaker_name"] = full_name
-                                seg_copy["speakerId"] = best_profile_id or best_spk_id
-                                seg_copy["profileId"] = best_profile_id or best_spk_id
-                                seg_copy["userId"] = best_user_id or matched_cand.get("user_id")
-                                seg_copy["confidenceScore"] = best_score
-                                seg_copy["isMatched"] = True
-                            else:
+                            # Nếu gặp lỗi kết nối quá 3 lần liên tiếp: tự động gán Unknown cho các segment còn lại
+                            if consecutive_download_errors >= 3:
+                                print(f"[!] Lỗi kết nối RustFS/Storage quá 3 lần liên tiếp -> Tự động đặt Segment {idx+1}/{total_segments} ({seg_id}) là 'Unknown' và chạy tiếp")
                                 seg_copy["person"] = "Unknown"
                                 seg_copy["fullName"] = "Unknown"
                                 seg_copy["speaker_name"] = "Unknown"
                                 seg_copy["speakerId"] = None
                                 seg_copy["profileId"] = None
                                 seg_copy["userId"] = None
-                                seg_copy["confidenceScore"] = best_score
+                                seg_copy["confidenceScore"] = 0.0
                                 seg_copy["isMatched"] = False
+                                seg_copy["threshold"] = threshold
+                                processed_segments.append(seg_copy)
+                                continue
 
-                            seg_copy["threshold"] = threshold
-                            print(f"[{idx+1}/{total_segments}] Segment {seg_id} -> {seg_copy['person']} (score: {best_score}, matched: {is_matched})")
+                            if not seg_url:
+                                print(f"[!] Segment {idx+1}/{total_segments} (ID: {seg_id}) không có URL audio -> Bỏ qua")
+                                seg_copy["person"] = "Unknown"
+                                seg_copy["fullName"] = "Unknown"
+                                seg_copy["speaker_name"] = "Unknown"
+                                seg_copy["confidenceScore"] = 0.0
+                                seg_copy["isMatched"] = False
+                                processed_segments.append(seg_copy)
+                                continue
 
-                        except Exception as seg_err:
-                            print(f"[x] Lỗi nhận diện segment {seg_id}: {seg_err}")
-                            seg_copy["person"] = "Unknown"
-                            seg_copy["fullName"] = "Unknown"
-                            seg_copy["speaker_name"] = "Unknown"
-                            seg_copy["confidenceScore"] = 0.0
-                            seg_copy["isMatched"] = False
-                            seg_copy["error"] = str(seg_err)
-                        finally:
-                            if os.path.exists(temp_seg_file):
+                            # 1. Quản lý tải audio & Caching theo URL để tránh tải lặp lại file 70MB nhiều lần
+                            master_audio_file = None
+                            if seg_url in audio_cache and os.path.exists(audio_cache[seg_url]):
+                                master_audio_file = audio_cache[seg_url]
+                            else:
+                                file_ext = os.path.splitext(seg_url.split("?")[0])[1] or ".wav"
+                                temp_download_path = f"temp_master_{task_id}_{uuid.uuid4().hex[:6]}{file_ext}"
                                 try:
-                                    os.remove(temp_seg_file)
+                                    # Tự động thử lại tối đa 3 lần
+                                    download_audio_from_url(seg_url, temp_download_path, timeout=25, max_retries=3)
+                                    audio_cache[seg_url] = temp_download_path
+                                    master_audio_file = temp_download_path
+                                    consecutive_download_errors = 0
+                                except Exception as dl_err:
+                                    consecutive_download_errors += 1
+                                    print(f"[x] Lỗi tải audio segment {seg_id} quá 3 lần ({dl_err}) -> Đặt 'Unknown' và chạy tiếp (Lỗi liên tiếp: {consecutive_download_errors}/3)")
+                                    seg_copy["person"] = "Unknown"
+                                    seg_copy["fullName"] = "Unknown"
+                                    seg_copy["speaker_name"] = "Unknown"
+                                    seg_copy["speakerId"] = None
+                                    seg_copy["profileId"] = None
+                                    seg_copy["userId"] = None
+                                    seg_copy["confidenceScore"] = 0.0
+                                    seg_copy["isMatched"] = False
+                                    seg_copy["threshold"] = threshold
+                                    seg_copy["error"] = str(dl_err)
+                                    processed_segments.append(seg_copy)
+                                    continue
+
+                            # 2. Xác định cắt segment nếu có startTime & endTime
+                            start_time = seg.get("startTime") if seg.get("startTime") is not None else seg.get("start")
+                            end_time = seg.get("endTime") if seg.get("endTime") is not None else seg.get("end")
+
+                            temp_slice_file = None
+                            audio_for_embedding = master_audio_file
+
+                            if start_time is not None and end_time is not None:
+                                try:
+                                    s_val = float(start_time)
+                                    e_val = float(end_time)
+                                    if e_val > s_val:
+                                        temp_slice_file = f"temp_slice_{seg_id}_{uuid.uuid4().hex[:6]}.wav"
+                                        sliced_ok = slice_segment_audio_ffmpeg(master_audio_file, s_val, e_val, temp_slice_file)
+                                        if sliced_ok:
+                                            audio_for_embedding = temp_slice_file
+                                except Exception as slice_err:
+                                    print(f"[!] Cảnh báo không cắt được segment {seg_id}: {slice_err}")
+
+                            # 3. Trích xuất embedding và nhận diện speaker
+                            try:
+                                seg_embedding = get_embedding(audio_for_embedding)
+                                match_res = identify_speaker_from_embedding(
+                                    segment_embedding=seg_embedding,
+                                    speaker_candidates=candidates,
+                                    threshold=threshold
+                                )
+
+                                best_spk_id = match_res["best_speaker_id"]
+                                best_spk_name = match_res["best_speaker_name"]
+                                best_score = match_res["best_score"]
+                                is_matched = match_res["is_matched"]
+                                best_profile_id = match_res.get("best_profile_id")
+                                best_user_id = match_res.get("best_user_id")
+                                matched_cand = match_res.get("best_candidate") or next((c for c in candidates if c["speaker_id"] == best_spk_id), {})
+
+                                if is_matched:
+                                    matched_count += 1
+                                    full_name = matched_cand.get("full_name") or best_spk_name
+                                    seg_copy["person"] = full_name
+                                    seg_copy["fullName"] = full_name
+                                    seg_copy["speaker_name"] = full_name
+                                    seg_copy["speakerId"] = best_profile_id or best_spk_id
+                                    seg_copy["profileId"] = best_profile_id or best_spk_id
+                                    seg_copy["userId"] = best_user_id or matched_cand.get("user_id")
+                                    seg_copy["confidenceScore"] = best_score
+                                    seg_copy["isMatched"] = True
+                                else:
+                                    seg_copy["person"] = "Unknown"
+                                    seg_copy["fullName"] = "Unknown"
+                                    seg_copy["speaker_name"] = "Unknown"
+                                    seg_copy["speakerId"] = None
+                                    seg_copy["profileId"] = None
+                                    seg_copy["userId"] = None
+                                    seg_copy["confidenceScore"] = best_score
+                                    seg_copy["isMatched"] = False
+
+                                seg_copy["threshold"] = threshold
+                                print(f"[{idx+1}/{total_segments}] Segment {seg_id} -> {seg_copy['person']} (score: {best_score}, matched: {is_matched})")
+
+                            except Exception as seg_err:
+                                print(f"[x] Lỗi nhận diện segment {seg_id}: {seg_err} -> Đặt 'Unknown' và chạy tiếp")
+                                seg_copy["person"] = "Unknown"
+                                seg_copy["fullName"] = "Unknown"
+                                seg_copy["speaker_name"] = "Unknown"
+                                seg_copy["speakerId"] = None
+                                seg_copy["profileId"] = None
+                                seg_copy["userId"] = None
+                                seg_copy["confidenceScore"] = 0.0
+                                seg_copy["isMatched"] = False
+                                seg_copy["error"] = str(seg_err)
+                            finally:
+                                if temp_slice_file and os.path.exists(temp_slice_file):
+                                    try:
+                                        os.remove(temp_slice_file)
+                                    except Exception:
+                                        pass
+
+                            processed_segments.append(seg_copy)
+
+                    finally:
+                        # Dọn dẹp an toàn các file audio master đã cache trong batch
+                        for cached_f in audio_cache.values():
+                            if cached_f and os.path.exists(cached_f):
+                                try:
+                                    os.remove(cached_f)
                                 except Exception:
                                     pass
-
-                        processed_segments.append(seg_copy)
 
                 res_payload = {
                     "status": "success",
@@ -437,7 +513,7 @@ def process_identification_message(ch, method, properties, body):
                     temp_audio_file = f"temp_identify_{segment_id}_{uuid.uuid4().hex[:8]}{file_ext}"
 
                     try:
-                        download_audio_from_url(file_url, temp_audio_file)
+                        download_audio_from_url(file_url, temp_audio_file, timeout=25, max_retries=3)
                         segment_embedding = get_embedding(temp_audio_file)
 
                         match_result = identify_speaker_from_embedding(
@@ -479,6 +555,29 @@ def process_identification_message(ch, method, properties, body):
                         task_result["success"] = True
                         task_result["payload"] = res_payload
                         print(f"[v] [RabbitMQ Identification SINGLE] Segment {segment_id} -> {res_payload['person']} (score: {confidence_score}, matched: {is_matched})")
+                    except Exception as single_err:
+                        print(f"[x] Lỗi nhận diện single segment {segment_id} quá 3 lần ({single_err}) -> Trả về Unknown và hoàn tất")
+                        res_payload = {
+                            "status": "success",
+                            "audioUploadId": audio_upload_id,
+                            "audio_upload_id": audio_upload_id,
+                            "audioSegmentId": segment_id,
+                            "audio_segment_id": segment_id,
+                            "segment_id": segment_id,
+                            "id": segment_id,
+                            "speakerId": None,
+                            "profileId": None,
+                            "userId": None,
+                            "person": "Unknown",
+                            "fullName": "Unknown",
+                            "confidenceScore": 0.0,
+                            "isMatched": False,
+                            "threshold": threshold,
+                            "error": str(single_err),
+                            "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                        }
+                        task_result["success"] = True
+                        task_result["payload"] = res_payload
                     finally:
                         if temp_audio_file and os.path.exists(temp_audio_file):
                             try:

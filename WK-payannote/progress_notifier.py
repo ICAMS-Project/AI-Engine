@@ -7,10 +7,10 @@ from urllib.parse import urlparse
 
 load_dotenv()
 
-raw_backend_url = os.getenv("BACKEND_URL", "http://100.93.89.16:8080").rstrip("/")
+raw_backend_url = os.getenv("BACKEND_URL", "").rstrip("/")
 parsed_url = urlparse(raw_backend_url)
 # Lấy base server (http://host:port)
-BACKEND_BASE = f"{parsed_url.scheme}://{parsed_url.netloc}" if parsed_url.netloc else raw_backend_url
+BACKEND_BASE = f"{parsed_url.scheme}://{parsed_url.netloc}" if (parsed_url and parsed_url.netloc) else raw_backend_url
 PROGRESS_ENDPOINT_TEMPLATE = os.getenv("PROGRESS_ENDPOINT", None)
 HTTP_METHOD = os.getenv("PROGRESS_HTTP_METHOD", "POST").upper()
 
@@ -70,7 +70,10 @@ class ProgressNotifier:
         - Tự động cập nhật startTime, endTime cho từng segment trên Backend
         """
         load_dotenv(override=True)
-        current_backend_url = os.getenv("BACKEND_URL", "http://100.103.219.4:8080/audio-segments/upload-segments").rstrip("/")
+        current_backend_url = os.getenv("BACKEND_URL", "").rstrip("/")
+        if not current_backend_url:
+            print("[-] Không cấu hình BACKEND_URL, bỏ qua bước upload batch HTTP.")
+            return True
         parsed = urlparse(current_backend_url)
         backend_base = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else current_backend_url
 

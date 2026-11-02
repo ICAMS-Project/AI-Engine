@@ -16,7 +16,9 @@ def is_valid_uuid(val: any) -> bool:
 
 def get_backend_upload_url() -> str:
     load_dotenv(override=True)
-    raw_url = os.getenv("BACKEND_URL", "http://100.93.89.16:7894/audio-segments/upload-audio").strip()
+    raw_url = os.getenv("BACKEND_URL", "").strip()
+    if not raw_url:
+        return ""
     if not raw_url.endswith("/upload-audio"):
         if raw_url.endswith("/audio-segments"):
             raw_url = f"{raw_url}/upload-audio"
@@ -34,6 +36,8 @@ def upload_single_segment(
     max_retries: int = 3
 ) -> dict:
     url = get_backend_upload_url()
+    if not url:
+        return {}
     
     data = {
         "startTime": str(start_time),

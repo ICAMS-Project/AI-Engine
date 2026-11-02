@@ -7,7 +7,7 @@ import threading
 import pika
 import requests
 from dotenv import load_dotenv
-from stt_utils import download_audio_from_url, transcribe_audio, send_transcript_to_backend
+from stt_utils import download_audio_from_url, transcribe_audio, send_transcript_to_backend, slice_segment_audio_ffmpeg
 
 load_dotenv()
 
@@ -69,71 +69,129 @@ def process_message(ch, method, properties, body):
                 print(f"{'='*55}")
 
                 processed_segments = []
+                audio_cache = {}
+                consecutive_download_errors = 0
 
-                for idx, seg in enumerate(segments_list):
-                    if not isinstance(seg, dict):
-                        continue
+                try:
+                    for idx, seg in enumerate(segments_list):
+                        if not isinstance(seg, dict):
+                            continue
 
-                    seg_copy = dict(seg)
-                    seg_id = (
-                        seg.get("id")
-                        or seg.get("segmentId")
-                        or seg.get("audioSegmentId")
-                        or f"seg_{idx}"
-                    )
-                    seg_url = (
-                        seg.get("url")
-                        or seg.get("fileUrl")
-                        or seg.get("audioUrl")
-                        or (seg.get("storageObject", {}).get("url") if isinstance(seg.get("storageObject"), dict) else None)
-                    )
+                        seg_copy = dict(seg)
+                        seg_id = (
+                            seg.get("id")
+                            or seg.get("segmentId")
+                            or seg.get("audioSegmentId")
+                            or f"seg_{idx}"
+                        )
+                        seg_url = (
+                            seg.get("url")
+                            or seg.get("fileUrl")
+                            or seg.get("audioUrl")
+                            or (seg.get("storageObject", {}).get("url") if isinstance(seg.get("storageObject"), dict) else None)
+                        )
 
-                    seg_copy["id"] = seg_id
-                    seg_copy["segmentId"] = seg_id
-                    seg_copy["audioSegmentId"] = seg_id
-                    if audio_upload_id:
-                        seg_copy["audioUploadId"] = audio_upload_id
+                        seg_copy["id"] = seg_id
+                        seg_copy["segmentId"] = seg_id
+                        seg_copy["audioSegmentId"] = seg_id
+                        if audio_upload_id:
+                            seg_copy["audioUploadId"] = audio_upload_id
 
-                    if not seg_url:
-                        print(f"[!] Segment {idx+1}/{total_segments} (ID: {seg_id}) không có URL audio -> Bỏ qua")
-                        seg_copy["text"] = ""
-                        seg_copy["transcript"] = ""
+                        # Nếu gặp lỗi kết nối quá 3 lần liên tiếp: tự động gán rỗng cho các segment còn lại
+                        if consecutive_download_errors >= 3:
+                            print(f"[!] Lỗi kết nối RustFS/Storage quá 3 lần liên tiếp -> Bỏ qua phiên âm Segment {idx+1}/{total_segments} ({seg_id})")
+                            seg_copy["text"] = ""
+                            seg_copy["transcript"] = ""
+                            processed_segments.append(seg_copy)
+                            continue
+
+                        if not seg_url:
+                            print(f"[!] Segment {idx+1}/{total_segments} (ID: {seg_id}) không có URL audio -> Bỏ qua")
+                            seg_copy["text"] = ""
+                            seg_copy["transcript"] = ""
+                            processed_segments.append(seg_copy)
+                            continue
+
+                        # 1. Quản lý tải audio & Caching theo URL để tránh tải lặp lại file 70MB nhiều lần
+                        master_audio_file = None
+                        if seg_url in audio_cache and os.path.exists(audio_cache[seg_url]):
+                            master_audio_file = audio_cache[seg_url]
+                        else:
+                            file_ext = os.path.splitext(seg_url.split("?")[0])[1] or ".wav"
+                            temp_download_path = f"temp_master_stt_{task_id}_{uuid.uuid4().hex[:6]}{file_ext}"
+                            try:
+                                # Tự động thử lại tối đa 3 lần
+                                download_audio_from_url(seg_url, temp_download_path, timeout=25, max_retries=3)
+                                audio_cache[seg_url] = temp_download_path
+                                master_audio_file = temp_download_path
+                                consecutive_download_errors = 0
+                            except Exception as dl_err:
+                                consecutive_download_errors += 1
+                                print(f"[x] Lỗi tải audio segment {seg_id} quá 3 lần ({dl_err}) -> Đặt text rỗng và chạy tiếp (Lỗi liên tiếp: {consecutive_download_errors}/3)")
+                                seg_copy["text"] = ""
+                                seg_copy["transcript"] = ""
+                                seg_copy["error"] = str(dl_err)
+                                processed_segments.append(seg_copy)
+                                continue
+
+                        # 2. Cắt segment nếu có startTime & endTime
+                        start_time = seg.get("startTime") if seg.get("startTime") is not None else seg.get("start")
+                        end_time = seg.get("endTime") if seg.get("endTime") is not None else seg.get("end")
+
+                        temp_slice_file = None
+                        audio_for_stt = master_audio_file
+
+                        if start_time is not None and end_time is not None:
+                            try:
+                                s_val = float(start_time)
+                                e_val = float(end_time)
+                                if e_val > s_val:
+                                    temp_slice_file = f"temp_stt_slice_{seg_id}_{uuid.uuid4().hex[:6]}.wav"
+                                    sliced_ok = slice_segment_audio_ffmpeg(master_audio_file, s_val, e_val, temp_slice_file)
+                                    if sliced_ok:
+                                        audio_for_stt = temp_slice_file
+                            except Exception as slice_err:
+                                print(f"[!] Cảnh báo không cắt được segment {seg_id}: {slice_err}")
+
+                        # 3. Chạy Whisper STT
+                        try:
+                            stt_result = transcribe_audio(audio_for_stt, language=lang)
+                            text = stt_result.get("text", "").strip()
+
+                            seg_copy["text"] = text
+                            seg_copy["transcript"] = text
+                            person_info = seg_copy.get("person") or seg_copy.get("fullName") or "Unknown"
+                            print(f"[{idx+1}/{total_segments}] Segment {seg_id} ({person_info}) -> \"{text}\"")
+
+                            # Gọi thêm callback API nếu được bật
+                            if data.get("notifyBackendHttp", False):
+                                try:
+                                    send_transcript_to_backend(segment_id=seg_id, text=text)
+                                except Exception:
+                                    pass
+
+                        except Exception as seg_err:
+                            print(f"[x] Lỗi phiên âm segment {seg_id}: {seg_err}")
+                            seg_copy["text"] = ""
+                            seg_copy["transcript"] = ""
+                            seg_copy["error"] = str(seg_err)
+                        finally:
+                            if temp_slice_file and os.path.exists(temp_slice_file):
+                                try:
+                                    os.remove(temp_slice_file)
+                                except Exception:
+                                    pass
+
                         processed_segments.append(seg_copy)
-                        continue
 
-                    file_ext = os.path.splitext(seg_url.split("?")[0])[1] or ".wav"
-                    temp_seg_file = f"temp_stt_seg_{seg_id}_{uuid.uuid4().hex[:6]}{file_ext}"
-
-                    try:
-                        download_audio_from_url(seg_url, temp_seg_file)
-                        stt_result = transcribe_audio(temp_seg_file, language=lang)
-                        text = stt_result.get("text", "").strip()
-
-                        seg_copy["text"] = text
-                        seg_copy["transcript"] = text
-                        person_info = seg_copy.get("person") or seg_copy.get("fullName") or "Unknown"
-                        print(f"[{idx+1}/{total_segments}] Segment {seg_id} ({person_info}) -> \"{text}\"")
-
-                        # Gọi thêm callback API nếu được bật
-                        if data.get("notifyBackendHttp", False):
+                finally:
+                    # Dọn dẹp an toàn các file audio master đã cache trong batch
+                    for cached_f in audio_cache.values():
+                        if cached_f and os.path.exists(cached_f):
                             try:
-                                send_transcript_to_backend(segment_id=seg_id, text=text)
+                                os.remove(cached_f)
                             except Exception:
                                 pass
-
-                    except Exception as seg_err:
-                        print(f"[x] Lỗi phiên âm segment {seg_id}: {seg_err}")
-                        seg_copy["text"] = ""
-                        seg_copy["transcript"] = ""
-                        seg_copy["error"] = str(seg_err)
-                    finally:
-                        if os.path.exists(temp_seg_file):
-                            try:
-                                os.remove(temp_seg_file)
-                            except Exception:
-                                pass
-
-                    processed_segments.append(seg_copy)
 
                 res_payload = {
                     "status": "success",
@@ -189,7 +247,7 @@ def process_message(ch, method, properties, body):
                 temp_file_path = f"temp_stt_{segment_id}_{uuid.uuid4().hex[:6]}{file_ext}"
 
                 try:
-                    download_audio_from_url(file_url, temp_file_path)
+                    download_audio_from_url(file_url, temp_file_path, timeout=25, max_retries=3)
                     stt_result = transcribe_audio(temp_file_path, language=lang)
                     text = stt_result.get("text", "").strip()
 
@@ -216,6 +274,25 @@ def process_message(ch, method, properties, body):
                         except Exception:
                             pass
 
+                    task_result["success"] = True
+                    task_result["payload"] = res_payload
+                except Exception as single_err:
+                    print(f"[x] Lỗi phiên âm single segment {segment_id} quá 3 lần ({single_err}) -> Trả về text rỗng và hoàn tất")
+                    res_payload = {
+                        "status": "success",
+                        "audioUploadId": audio_upload_id,
+                        "audio_upload_id": audio_upload_id,
+                        "audioSegmentId": segment_id,
+                        "audio_segment_id": segment_id,
+                        "segment_id": segment_id,
+                        "id": segment_id,
+                        "text": "",
+                        "transcript": "",
+                        "error": str(single_err),
+                        "language": "vi",
+                        "taskId": task_id,
+                        "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                    }
                     task_result["success"] = True
                     task_result["payload"] = res_payload
                 finally:

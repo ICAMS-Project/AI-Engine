@@ -17,7 +17,7 @@ if OLLAMA_MODEL in ["large", "small", "base", "tiny"]:
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
-BACKEND_URL = os.getenv("BACKEND_URL", "http://100.93.89.16:8080/meeting-minutes/callback").rstrip("/")
+BACKEND_URL = os.getenv("BACKEND_URL", "").rstrip("/")
 
 
 def clean_transcript(text: str) -> str:
@@ -107,8 +107,12 @@ def extract_participants_from_payload(payload: Dict[str, Any], transcript: str =
     return "Chưa xác định"
 
 def fetch_meeting_data_from_backend(audio_upload_id: int) -> Dict[str, Any]:
-    """Lấy dữ liệu transcript cuộc họp từ Backend NestJS endpoint"""
-    base_url = BACKEND_URL.split("/meeting-minutes")[0] if "/meeting-minutes" in BACKEND_URL else BACKEND_URL
+    """Lấy dữ liệu transcript cuộc họp từ Backend NestJS endpoint (nếu cấu hình)"""
+    load_dotenv(override=True)
+    current_backend = os.getenv("BACKEND_URL", BACKEND_URL).strip()
+    if not current_backend:
+        return {}
+    base_url = current_backend.split("/meeting-minutes")[0] if "/meeting-minutes" in current_backend else current_backend
     url = f"{base_url}/meeting-minutes/audio-upload/{audio_upload_id}"
     print(f"[-] Đang lấy dữ liệu cuộc họp từ Backend: {url}")
     res = requests.get(url, timeout=30)
@@ -310,7 +314,10 @@ def send_to_backend(audio_upload_id: int, meeting_minutes: Dict[str, Any], actio
     }
 
     load_dotenv(override=True)
-    target_backend_url = os.getenv("BACKEND_URL", BACKEND_URL)
+    target_backend_url = os.getenv("BACKEND_URL", BACKEND_URL).strip()
+    if not target_backend_url:
+        print("[-] Không cấu hình BACKEND_URL, bỏ qua bước gọi HTTP callback.")
+        return {"success": True, "skipped": True}
 
     try:
         print(f"\n[-] [CALLBACK] Đang gửi kết quả sau khi hoàn thành task về BACKEND_URL: {target_backend_url}")

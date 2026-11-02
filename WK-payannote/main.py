@@ -90,17 +90,29 @@ def process_video_pipeline(
         segments = diarize_result.get("segments", [])
         total_segs = len(segments)
 
-        # Bước 4: Cắt nhỏ từng câu và gọi BACKEND_URL để lưu về DB
+        # Bước 4: Cắt nhỏ từng câu (Upload RustFS hoặc gọi BACKEND_URL nếu có cấu hình)
         if total_segs > 0:
-            from backend_api import slice_and_save_segments_to_db
-            print(f"[*] Bắt đầu cắt và gọi BACKEND_URL để lưu {total_segs} segments về DB...")
-            segments = slice_and_save_segments_to_db(
-                input_wav=wav_path,
-                segments=segments,
-                audio_upload_id=audio_upload_id,
-                task_id=task_id,
-                progress_callback=progress_callback
-            )
+            backend_url = os.getenv("BACKEND_URL", "").strip()
+            if backend_url:
+                from backend_api import slice_and_save_segments_to_db
+                print(f"[*] Bắt đầu cắt và gọi BACKEND_URL để lưu {total_segs} segments về DB...")
+                segments = slice_and_save_segments_to_db(
+                    input_wav=wav_path,
+                    segments=segments,
+                    audio_upload_id=audio_upload_id,
+                    task_id=task_id,
+                    progress_callback=progress_callback
+                )
+            else:
+                from s3_utils import slice_and_upload_segments_to_rustfs
+                print(f"[*] [RustFS] Bắt đầu cắt và upload {total_segs} segments lên RustFS...")
+                segments = slice_and_upload_segments_to_rustfs(
+                    input_wav=wav_path,
+                    segments=segments,
+                    audio_upload_id=audio_upload_id,
+                    task_id=task_id,
+                    progress_callback=progress_callback
+                )
             diarize_result["segments"] = segments
 
         # Bước 5: Hoàn tất

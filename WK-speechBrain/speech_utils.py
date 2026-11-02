@@ -65,22 +65,72 @@ def get_embedding(audio_path):
             os.remove(wav_path)
 
 
-def download_audio_from_url(url: str, output_path: str, timeout: int = 60):
+def download_audio_from_url(url: str, output_path: str, timeout: int = 30, max_retries: int = 3):
     """
     Tải file âm thanh từ RustFS hoặc bất kỳ HTTP URL nào với streaming để tiết kiệm RAM.
+    Có cơ chế tự động thử lại tối đa max_retries lần (mặc định 3 lần) nếu timeout hoặc rớt mạng.
     """
     import requests
-    print(f"[-] Đang tải audio từ RustFS: {url}")
-    with requests.get(url, stream=True, timeout=timeout) as res:
-        res.raise_for_status()
-        with open(output_path, "wb") as f:
-            for chunk in res.iter_content(chunk_size=1024 * 512):
-                if chunk:
-                    f.write(chunk)
-    
-    if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
-        raise ValueError(f"File tải về từ {url} bị rỗng hoặc không tồn tại.")
-    print(f"[v] Đã tải xong audio: {output_path} ({os.path.getsize(output_path)} bytes)")
+    import time
+
+    last_error = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            print(f"[-] Đang tải audio từ RustFS (lần {attempt}/{max_retries}): {url}")
+            with requests.get(url, stream=True, timeout=timeout) as res:
+                res.raise_for_status()
+                with open(output_path, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=1024 * 512):
+                        if chunk:
+                            f.write(chunk)
+            
+            if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+                print(f"[v] Đã tải xong audio: {output_path} ({os.path.getsize(output_path)} bytes)")
+                return True
+            else:
+                raise ValueError(f"File tải về từ {url} bị rỗng hoặc không tồn tại.")
+        except Exception as e:
+            last_error = e
+            if os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except Exception:
+                    pass
+            if attempt < max_retries:
+                print(f"[!] Lỗi tải audio lần {attempt}/{max_retries} ({e}). Thử lại sau 2 giây...")
+                time.sleep(2)
+            else:
+                print(f"[x] Tải audio thất bại sau {max_retries} lần thử: {e}")
+
+    raise last_error
+
+
+def slice_segment_audio_ffmpeg(input_path: str, start_sec: float, end_sec: float, output_path: str, max_duration_sec: float = 60.0) -> bool:
+    """
+    Cắt đoạn âm thanh từ input_path từ start_sec đến end_sec và chuẩn hoá 16kHz Mono bằng ffmpeg.
+    """
+    try:
+        start_val = max(0.0, float(start_sec))
+        end_val = float(end_sec)
+        duration = max(0.2, end_val - start_val)
+        if duration > max_duration_sec:
+            duration = max_duration_sec
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{start_val:.3f}",
+            "-i", input_path,
+            "-t", f"{duration:.3f}",
+            "-ar", "16000",
+            "-ac", "1",
+            "-vn",
+            output_path
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        return res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0
+    except Exception as e:
+        print(f"[!] Lỗi khi cắt segment {start_sec}-{end_sec} qua ffmpeg: {e}")
+        return False
 
 
 def compute_cosine_similarity(vec1, vec2) -> float:
@@ -283,10 +333,10 @@ def send_identification_result_to_backend(segment_id, speaker_id, confidence_sco
     Body: {"person": "<fullName của speaker>"}
     """
     import requests
-    backend_template = os.getenv(
-        "BACKEND_URL_Identification", 
-        "http://100.93.89.16:8080/audio-segments/{id}"
-    )
+    backend_template = os.getenv("BACKEND_URL_Identification", "").strip()
+    if not backend_template:
+        print("[-] Không cấu hình BACKEND_URL_Identification, bỏ qua gửi HTTP callback.")
+        return {"success": True, "skipped": True}
 
     # Loại bỏ đuôi /speaker nếu còn sót lại từ cấu hình cũ
     if backend_template.endswith("/speaker"):

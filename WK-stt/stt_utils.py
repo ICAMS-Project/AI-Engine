@@ -67,19 +67,71 @@ def convert_to_wav_16k(audio_path: str, max_duration_sec: int = 300) -> tuple:
         os.remove(temp_wav.name)
     return audio_path, False
 
-def download_audio_from_url(url: str, output_path: str, timeout: int = 60):
-    """Tải file âm thanh từ RustFS hoặc HTTP URL với streaming"""
-    print(f"[-] Đang tải audio từ: {url}")
-    with requests.get(url, stream=True, timeout=timeout) as res:
-        res.raise_for_status()
-        with open(output_path, "wb") as f:
-            for chunk in res.iter_content(chunk_size=1024 * 512):
-                if chunk:
-                    f.write(chunk)
+def download_audio_from_url(url: str, output_path: str, timeout: int = 30, max_retries: int = 3):
+    """
+    Tải file âm thanh từ RustFS hoặc HTTP URL với streaming.
+    Có cơ chế tự động thử lại tối đa max_retries lần nếu gặp lỗi kết nối.
+    """
+    import time
+    last_error = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            print(f"[-] Đang tải audio từ RustFS (lần {attempt}/{max_retries}): {url}")
+            with requests.get(url, stream=True, timeout=timeout) as res:
+                res.raise_for_status()
+                with open(output_path, "wb") as f:
+                    for chunk in res.iter_content(chunk_size=1024 * 512):
+                        if chunk:
+                            f.write(chunk)
 
-    if not os.path.exists(output_path) or os.path.getsize(output_path) == 0:
-        raise ValueError(f"File tải về từ {url} bị rỗng hoặc không tồn tại.")
-    print(f"[v] Đã tải xong audio: {output_path} ({os.path.getsize(output_path)} bytes)")
+            if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+                print(f"[v] Đã tải xong audio: {output_path} ({os.path.getsize(output_path)} bytes)")
+                return True
+            else:
+                raise ValueError(f"File tải về từ {url} bị rỗng hoặc không tồn tại.")
+        except Exception as e:
+            last_error = e
+            if os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except Exception:
+                    pass
+            if attempt < max_retries:
+                print(f"[!] Lỗi tải audio lần {attempt}/{max_retries} ({e}). Thử lại sau 2 giây...")
+                time.sleep(2)
+            else:
+                print(f"[x] Tải audio thất bại sau {max_retries} lần thử: {e}")
+
+    raise last_error
+
+
+def slice_segment_audio_ffmpeg(input_path: str, start_sec: float, end_sec: float, output_path: str, max_duration_sec: float = 300.0) -> bool:
+    """
+    Cắt đoạn âm thanh từ input_path từ start_sec đến end_sec và chuẩn hoá 16kHz Mono bằng ffmpeg.
+    """
+    try:
+        start_val = max(0.0, float(start_sec))
+        end_val = float(end_sec)
+        duration = max(0.2, end_val - start_val)
+        if duration > max_duration_sec:
+            duration = max_duration_sec
+
+        cmd = [
+            "ffmpeg", "-y",
+            "-ss", f"{start_val:.3f}",
+            "-i", input_path,
+            "-t", f"{duration:.3f}",
+            "-ar", "16000",
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
+            "-vn",
+            output_path
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        return res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0
+    except Exception as e:
+        print(f"[!] Lỗi khi cắt segment {start_sec}-{end_sec} qua ffmpeg: {e}")
+        return False
 
 def transcribe_audio(audio_path: str, language: str = None, initial_prompt: str = None) -> dict:
     """
@@ -138,10 +190,10 @@ def send_transcript_to_backend(segment_id, text: str, confidence_score: float = 
     PATCH http://100.93.89.16:8080/audio-segments/{id}
     Body: {"text": text, "transcript": text}
     """
-    backend_template = os.getenv(
-        "BACKEND_URL_STT", 
-        "http://100.93.89.16:8080/audio-segments/{id}"
-    )
+    backend_template = os.getenv("BACKEND_URL_STT", "").strip()
+    if not backend_template:
+        print("[-] Không cấu hình BACKEND_URL_STT, bỏ qua gửi HTTP callback.")
+        return {"success": True, "skipped": True}
 
     # Tự động sửa lỗi chính tả phổ biến nếu có trong URL cấu hình
     backend_template = backend_template.replace("transcipts", "transcripts").replace("sst-callback", "stt-callback")

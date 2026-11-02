@@ -17,16 +17,37 @@ RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '123@123AbcTH')
 QUEUE_NAME = os.getenv('QUEUE_NAME', 'diarization-audio')
 RESULT_QUEUE_NAME = os.getenv('RESULT_QUEUE_NAME', 'diarization-audio-result')
 
-def download_file(file_url: str, output_path: str, timeout: int = 120):
-    """Tải file video/audio từ URL về máy với streaming để tránh tràn RAM"""
-    print(f"[-] Đang tải file từ: {file_url}")
-    with requests.get(file_url, stream=True, timeout=timeout) as res:
-        res.raise_for_status()
-        with open(output_path, 'wb') as f:
-            for chunk in res.iter_content(chunk_size=1024 * 1024):  # 1MB chunk
-                if chunk:
-                    f.write(chunk)
-    print(f"[v] Đã tải xong file: {output_path} ({os.path.getsize(output_path)} bytes)")
+def download_file(file_url: str, output_path: str, timeout: int = 60, max_retries: int = 3):
+    """Tải file video/audio từ URL về máy với streaming và tự động thử lại tối đa 3 lần"""
+    import time
+    last_err = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            print(f"[-] Đang tải file (lần {attempt}/{max_retries}): {file_url}")
+            with requests.get(file_url, stream=True, timeout=timeout) as res:
+                res.raise_for_status()
+                with open(output_path, 'wb') as f:
+                    for chunk in res.iter_content(chunk_size=1024 * 1024):  # 1MB chunk
+                        if chunk:
+                            f.write(chunk)
+            if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+                print(f"[v] Đã tải xong file: {output_path} ({os.path.getsize(output_path)} bytes)")
+                return True
+            else:
+                raise ValueError("File tải về bị rỗng.")
+        except Exception as e:
+            last_err = e
+            if os.path.exists(output_path):
+                try:
+                    os.remove(output_path)
+                except Exception:
+                    pass
+            if attempt < max_retries:
+                print(f"[!] Lỗi tải file lần {attempt}/{max_retries} ({e}). Thử lại sau 2 giây...")
+                time.sleep(2)
+            else:
+                print(f"[x] Tải file thất bại sau {max_retries} lần thử: {e}")
+    raise last_err
 
 def process_message(ch, method, properties, body):
     from main import process_video_pipeline
