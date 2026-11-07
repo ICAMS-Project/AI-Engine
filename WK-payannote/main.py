@@ -37,12 +37,13 @@ def process_video_pipeline(
     task_id: str, 
     video_path: str, 
     audio_upload_id: Optional[int] = None,
-    upload_to_api: bool = False
+    upload_to_api: bool = False,
+    min_duration: Optional[float] = None
 ) -> dict:
     """
     Quy trình xử lý video ngầm (Background Task / Worker):
     1. Convert video -> WAV 16kHz
-    2. Chạy PyAnnote Diarization tách các câu theo người nói
+    2. Chạy PyAnnote Diarization tách các câu theo người nói (lọc bỏ các câu < min_duration)
     3. Cắt từng câu và upload lên Backend qua API nếu upload_to_api=True
     4. Báo cáo tiến độ và trả về diarize_result
     """
@@ -86,8 +87,9 @@ def process_video_pipeline(
             message="Bắt đầu phân tích AI, nhận diện người nói và tách từng câu..."
         )
 
-        diarize_result = run_diarization(wav_path, progress_callback=progress_callback)
+        diarize_result = run_diarization(wav_path, progress_callback=progress_callback, min_duration=min_duration)
         segments = diarize_result.get("segments", [])
+
         total_segs = len(segments)
 
         # Bước 4: Cắt nhỏ từng câu (Upload RustFS hoặc gọi BACKEND_URL nếu có cấu hình)

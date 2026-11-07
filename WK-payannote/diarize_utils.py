@@ -7,6 +7,7 @@ load_dotenv()
 
 HF_TOKEN = os.getenv("HF_TOKEN", "").strip('\'"')
 MODEL_NAME = os.getenv("PYANNOTE_MODEL", "pyannote/speaker-diarization-3.1")
+MIN_SEGMENT_DURATION = float(os.getenv("MIN_SEGMENT_DURATION", "1.0"))
 
 if HF_TOKEN:
     os.environ["HF_TOKEN"] = HF_TOKEN
@@ -159,13 +160,16 @@ def load_audio_waveform(wav_path: str):
             audio_np = audio_np.reshape(-1, num_channels).T
             return {"waveform": torch.from_numpy(audio_np), "sample_rate": sr}
 
-def run_diarization(wav_path: str, progress_callback=None) -> dict:
+def run_diarization(wav_path: str, progress_callback=None, min_duration: float = None) -> dict:
     """
     Chạy suy luận PyAnnote để phân đoạn người nói và tách từng câu.
     :param wav_path: Đường dẫn file WAV 16kHz
     :param progress_callback: Hàm callback nhận (percentage: int, message: str)
+    :param min_duration: Ngưỡng độ dài tối thiểu (giây), ngắn hơn sẽ bỏ qua
     :return: dict gồm thông tin tổng quan và danh sách các câu
     """
+    if min_duration is None:
+        min_duration = MIN_SEGMENT_DURATION
     pipeline = load_pipeline()
     total_duration = get_audio_duration_seconds(wav_path)
 
@@ -235,6 +239,7 @@ def run_diarization(wav_path: str, progress_callback=None) -> dict:
 
     segments = []
     sentence_idx = 1
+    dropped_count = 0
 
     # Tách các đoạn câu nói tự nhiên dựa trên khoảng lặng (Voice Activity Segmentation)
     timeline = annotation.get_timeline().support()
@@ -243,8 +248,9 @@ def run_diarization(wav_path: str, progress_callback=None) -> dict:
         end_sec = round(seg.end, 2)
         duration_sec = round(seg.duration, 2)
 
-        # Bỏ qua những tiếng động / tạp âm quá ngắn (< 0.3s)
-        if duration_sec < 0.3:
+        # Bỏ qua những tiếng động / tạp âm / đoạn nói quá ngắn (< min_duration, mặc định 1.0s)
+        if duration_sec < min_duration:
+            dropped_count += 1
             continue
 
         segments.append({
@@ -254,6 +260,9 @@ def run_diarization(wav_path: str, progress_callback=None) -> dict:
             "duration": duration_sec
         })
         sentence_idx += 1
+
+    if dropped_count > 0:
+        print(f"[*] [Diarize] Đã loại bỏ {dropped_count} segments quá ngắn (< {min_duration}s). Giữ lại {len(segments)} segments hợp lệ.")
 
     return {
         "total_sentences": len(segments),

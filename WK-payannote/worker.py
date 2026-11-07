@@ -90,14 +90,26 @@ def process_message(ch, method, properties, body):
             
             download_file(file_url, temp_file_path)
 
+            # Trích xuất cấu hình độ dài tối thiểu nếu client có chỉ định (hoặc dùng mặc định MIN_SEGMENT_DURATION từ .env)
+            min_duration = None
+            if isinstance(data, dict):
+                raw_min = data.get("min_segment_duration") or data.get("min_duration") or data.get("minDuration")
+                if raw_min is not None:
+                    try:
+                        min_duration = float(raw_min)
+                    except (ValueError, TypeError):
+                        pass
+
             # Chạy quy trình cắt câu, gọi BACKEND_URL lưu về DB và nhận kết quả diarization
             upload_to_api = data.get("upload_to_api", False)
             diarize_result = process_video_pipeline(
                 task_id=task_id,
                 video_path=temp_file_path,
                 audio_upload_id=audio_upload_id,
-                upload_to_api=upload_to_api
+                upload_to_api=upload_to_api,
+                min_duration=min_duration
             )
+
 
             print(f"[v] [RabbitMQ] XỬ LÝ HOÀN TẤT TASK ID: {task_id}")
             task_result["success"] = True

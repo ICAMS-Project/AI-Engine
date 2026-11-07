@@ -631,23 +631,30 @@ def process_identification_message(ch, method, properties, body):
             )
             print(f"[v] [RabbitMQ Identification] Đã đẩy kết quả vào Queue '{target_result_queue}' cho Task ID: {task_id}")
 
-            # Đẩy tiếp task sang Queue của STT để chạy tiếp việc Speech-To-Text
-            stt_queue = os.getenv("QUEUE_NAME_STT", "stt-audio")
-            try:
-                ch.queue_declare(queue=stt_queue, durable=True)
-                ch.basic_publish(
-                    exchange='',
-                    routing_key=stt_queue,
-                    body=json.dumps(task_result["payload"], ensure_ascii=False),
-                    properties=pika.BasicProperties(
-                        delivery_mode=2,
-                        correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
-                        content_type="application/json"
+            # Tự động đẩy tiếp sang STT nếu được cấu hình (mặc định: False - không tự động gọi STT)
+            auto_forward = os.getenv("AUTO_FORWARD_TO_STT", "false").lower() in ("true", "1", "yes")
+            should_forward_stt = data_body.get("forwardToStt", auto_forward) or data_body.get("forward_to_stt", auto_forward)
+
+            if should_forward_stt:
+                stt_queue = os.getenv("QUEUE_NAME_STT", "stt-audio")
+                try:
+                    ch.queue_declare(queue=stt_queue, durable=True)
+                    ch.basic_publish(
+                        exchange='',
+                        routing_key=stt_queue,
+                        body=json.dumps(task_result["payload"], ensure_ascii=False),
+                        properties=pika.BasicProperties(
+                            delivery_mode=2,
+                            correlation_id=properties.correlation_id if properties and properties.correlation_id else None,
+                            content_type="application/json"
+                        )
                     )
-                )
-                print(f"[v] [RabbitMQ Identification -> STT] Đã đẩy task sang Queue '{stt_queue}' để chạy tiếp việc STT.")
-            except Exception as fwd_err:
-                print(f"[!] Không thể đẩy task sang STT queue '{stt_queue}': {fwd_err}")
+                    print(f"[v] [RabbitMQ Identification -> STT] Đã đẩy task sang Queue '{stt_queue}' để chạy tiếp việc STT.")
+                except Exception as fwd_err:
+                    print(f"[!] Không thể đẩy task sang STT queue '{stt_queue}': {fwd_err}")
+            else:
+                print(f"[*] [RabbitMQ Identification] Đã tắt tự động gọi STT (AUTO_FORWARD_TO_STT=false).")
+
 
             ch.basic_ack(delivery_tag=method.delivery_tag)
         else:
