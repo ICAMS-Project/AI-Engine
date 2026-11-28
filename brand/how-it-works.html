@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1400px;
+    height: 760px;
+    background: #0b0d12;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    color: #f1f5f9;
+    overflow: hidden;
+  }
+  .canvas {
+    position: relative;
+    width: 1400px;
+    height: 760px;
+    background: radial-gradient(circle at 50% 0%, #131826 0%, #0b0d12 70%);
+    padding: 28px 34px;
+  }
+
+  /* Top Legend Pill */
+  .legend-wrap {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 24px;
+  }
+  .legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 28px;
+    padding: 11px 28px;
+    background: #12151e;
+    border: 1px solid #262b38;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    font-size: 14px;
+    font-weight: 500;
+    color: #e2e8f0;
+  }
+  .legend-item { display: flex; align-items: center; gap: 9px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .d-red { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,0.6); }
+  .d-orange { background: #f59e0b; box-shadow: 0 0 8px rgba(245,158,11,0.6); }
+  .d-blue { background: #3b82f6; box-shadow: 0 0 8px rgba(59,130,246,0.6); }
+  .d-green { background: #10b981; box-shadow: 0 0 8px rgba(16,185,129,0.6); }
+  .d-purple { background: #a855f7; box-shadow: 0 0 8px rgba(168,85,247,0.6); }
+
+  /* 3 Zones */
+  .zones {
+    position: relative;
+    display: grid;
+    grid-template-columns: 290px 1fr 310px;
+    gap: 28px;
+    height: 632px;
+  }
+  .zone {
+    position: relative;
+    background: rgba(17, 20, 28, 0.85);
+    border: 1px solid #222736;
+    border-radius: 16px;
+    padding: 26px 22px 44px 22px;
+  }
+  .zone-footer {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 14px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    color: #64748b;
+    text-transform: uppercase;
+  }
+
+  /* Cards */
+  .card {
+    position: absolute;
+    background: #181c26;
+    border: 1px solid #2c3345;
+    border-radius: 12px;
+    padding: 15px 18px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  }
+  .card-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #f8fafc;
+    margin-bottom: 5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .card-sub {
+    font-size: 12.5px;
+    color: #94a3b8;
+    line-height: 1.4;
+  }
+  .step-pill {
+    font-size: 11px;
+    font-weight: 700;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .p-red { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.4); }
+  .p-orange { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
+  .p-blue { background: rgba(59,130,246,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.4); }
+  .p-green { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+  .p-purple { background: rgba(168,85,247,0.18); color: #c084fc; border: 1px solid rgba(168,85,247,0.4); }
+
+  .card-rmq { border-color: rgba(34, 211, 238, 0.45); background: linear-gradient(180deg, #17232d 0%, #161b25 100%); }
+  .card-s3  { border-color: rgba(239, 68, 68, 0.45); background: linear-gradient(180deg, #26181c 0%, #171a24 100%); }
+
+  .runtime-note {
+    position: absolute;
+    left: 22px;
+    right: 22px;
+    bottom: 52px;
+    font-size: 12px;
+    line-height: 1.55;
+    color: #7c8aa0;
+    background: rgba(15, 18, 25, 0.7);
+    border: 1px dashed #262c3b;
+    border-radius: 10px;
+    padding: 11px 14px;
+  }
+  .runtime-note code {
+    color: #cbd5e1;
+    background: #1e2433;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11px;
+  }
+
+  /* SVG overlay */
+  svg.wires {
+    position: absolute;
+    inset: 0;
+    width: 1400px;
+    height: 760px;
+    pointer-events: none;
+  }
+  .wire-label {
+    position: absolute;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #0f131c;
+    border: 1px solid #262d3d;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="legend-wrap">
+    <div class="legend">
+      <div class="legend-item"><span class="dot d-red"></span>1 · Diarize &amp; Slice</div>
+      <div class="legend-item"><span class="dot d-orange"></span>2 · Identify Speaker</div>
+      <div class="legend-item"><span class="dot d-blue"></span>3 · Transcribe</div>
+      <div class="legend-item"><span class="dot d-green"></span>4 · Embed</div>
+      <div class="legend-item"><span class="dot d-purple"></span>5 · Summarize</div>
+    </div>
+  </div>
+
+  <div class="zones">
+    <!-- LEFT ZONE -->
+    <div class="zone">
+      <div class="card card-rmq" style="left:22px; right:22px; top:96px; height:128px;">
+        <div class="card-title" style="color:#67e8f9;">RabbitMQ Broker</div>
+        <div class="card-sub">
+          Event-driven message bus.<br/>
+          Task queues &amp; <code>*-result</code> queues<br/>
+          (<span style="color:#cbd5e1;">prefetch_count=1</span>)
+        </div>
+      </div>
+
+      <div class="card card-s3" style="left:22px; right:22px; top:310px; height:118px;">
+        <div class="card-title" style="color:#fca5a5;">Object Storage (S3 / RustFS)</div>
+        <div class="card-sub">
+          Raw meeting audio / video<br/>
+          &amp; sliced 16kHz Mono WAV segments
+        </div>
+      </div>
+
+      <div class="zone-footer">Storage &amp; Message Broker</div>
+    </div>
+
+    <!-- CENTER ZONE -->
+    <div class="zone">
+      <!-- Left column: 1, 2, 3 -->
+      <div class="card" style="left:48px; top:54px; width:260px; height:94px;">
+        <div class="card-title">WK-payannote <span class="step-pill p-red">1</span></div>
+        <div class="card-sub">VAD &amp; 16kHz WAV slicing</div>
+      </div>
+
+      <div class="card" style="left:48px; top:226px; width:260px; height:94px;">
+        <div class="card-title">WK-speechBrain <span class="step-pill p-orange">2</span></div>
+        <div class="card-sub">192-D voiceprint &amp; speaker match</div>
+      </div>
+
+      <div class="card" style="left:48px; top:398px; width:260px; height:94px;">
+        <div class="card-title">WK-stt <span class="step-pill p-blue">3</span></div>
+        <div class="card-sub">Batch Vietnamese transcription</div>
+      </div>
+
+      <!-- Right column: 4, 5 -->
+      <div class="card" style="right:32px; top:140px; width:256px; height:94px;">
+        <div class="card-title">WK-tran-embedding <span class="step-pill p-green">4</span></div>
+        <div class="card-sub">1024-D semantic transcript vectors</div>
+      </div>
+
+      <div class="card" style="right:32px; top:356px; width:256px; height:102px;">
+        <div class="card-title">WK-llm v2 <span class="step-pill p-purple">5</span></div>
+        <div class="card-sub">meeting_minutes, key_decisions &amp; action_items (transcript_ids)</div>
+      </div>
+
+      <div class="zone-footer">AI Worker Pipeline (PM2)</div>
+    </div>
+
+    <!-- RIGHT ZONE -->
+    <div class="zone">
+      <div class="card" style="left:22px; right:22px; top:54px; height:94px;">
+        <div class="card-title">PyAnnote &amp; SpeechBrain</div>
+        <div class="card-sub">pyannote/segmentation-3.0 · ECAPA-TDNN</div>
+      </div>
+
+      <div class="card" style="left:22px; right:22px; top:202px; height:94px;">
+        <div class="card-title">Whisper &amp; BGE-M3</div>
+        <div class="card-sub">OpenAI Whisper (large) · BAAI/bge-m3</div>
+      </div>
+
+      <div class="card" style="left:22px; right:22px; top:356px; height:94px;">
+        <div class="card-title">Ollama Engine</div>
+        <div class="card-sub">qwen2.5:3b · local LLM inference</div>
+      </div>
+
+      <div class="runtime-note">
+        Every worker consumes tasks from <code>RabbitMQ</code> and publishes JSON results back to its <code>*-result</code> queue. Auto device: <code>CUDA → MPS → CPU</code>.
+      </div>
+
+      <div class="zone-footer">AI Models &amp; Inference Runtime</div>
+    </div>
+  </div>
+
+  <!-- SVG WIRES (coordinate space = 1400x760) -->
+  <!--
+    Reference coordinates:
+    Canvas padding: top=28, left=34. Legend height + mb = ~66 -> zones start at y=94.
+    Left Zone: x=34..324.
+      RabbitMQ card: x=56..302, y=190..318 (center y=254, right x=302)
+      Object Storage card: x=56..302, y=404..522 (center y=463, right x=302)
+    Center Zone: x=352..1028.
+      1. WK-payannote:    x=400..660, y=148..242 (center y=195)
+      2. WK-speechBrain:  x=400..660, y=320..414 (center y=367)
+      3. WK-stt:          x=400..660, y=492..586 (center y=539)
+      4. WK-tran-embed:   x=740..996, y=234..328 (center y=281)
+      5. WK-llm v2:       x=740..996, y=450..552 (center y=501)
+    Right Zone: x=1056..1366.
+      Model 1 (PyAnnote & SpeechBrain): x=1078..1344, y=148..242 (center y=195)
+      Model 2 (Whisper & BGE-M3):       x=1078..1344, y=296..390 (center y=343)
+      Model 3 (Ollama Engine):          x=1078..1344, y=450..544 (center y=497)
+  -->
+  <svg class="wires" viewBox="0 0 1400 760">
+    <defs>
+      <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#22d3ee" />
+      </marker>
+      <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#ef4444" />
+      </marker>
+      <marker id="arr-orange" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#f59e0b" />
+      </marker>
+      <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#3b82f6" />
+      </marker>
+      <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#10b981" />
+      </marker>
+      <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#a855f7" />
+      </marker>
+      <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+        <path d="M 0 1 L 9 5 L 0 9 z" fill="#64748b" />
+      </marker>
+    </defs>
+
+    <!-- 1. RabbitMQ Bus (Bidirectional: arrow into RabbitMQ at x=305 + clean T-junctions/dots into all 5 workers) -->
+    <!-- Trunk at x=338 -->
+    <line x1="305" y1="254" x2="338" y2="254" stroke="#22d3ee" stroke-width="2" marker-start="url(#arr-cyan)" />
+    <line x1="338" y1="184" x2="338" y2="626" stroke="#22d3ee" stroke-width="2" />
+    <!-- Junction dots on cyan trunk -->
+    <circle cx="338" cy="254" r="3.5" fill="#22d3ee" />
+    <circle cx="338" cy="354" r="3.5" fill="#22d3ee" />
+    <circle cx="338" cy="539" r="3.5" fill="#22d3ee" />
+    <!-- Branch to 1. WK-payannote -->
+    <line x1="338" y1="184" x2="397" y2="184" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)" />
+    <!-- Branch to 2. WK-speechBrain -->
+    <line x1="338" y1="354" x2="397" y2="354" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)" />
+    <!-- Branch to 3. WK-stt -->
+    <line x1="338" y1="539" x2="397" y2="539" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)" />
+    <!-- Bottom bus under 3. WK-stt to 4 & 5 -->
+    <line x1="338" y1="626" x2="700" y2="626" stroke="#22d3ee" stroke-width="2" />
+    <line x1="700" y1="296" x2="700" y2="626" stroke="#22d3ee" stroke-width="2" />
+    <circle cx="700" cy="518" r="3.5" fill="#22d3ee" />
+    <!-- Branch to 4. WK-tran-embedding -->
+    <line x1="700" y1="296" x2="737" y2="296" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)" />
+    <!-- Branch to 5. WK-llm v2 -->
+    <line x1="700" y1="518" x2="737" y2="518" stroke="#22d3ee" stroke-width="2" marker-end="url(#arr-cyan)" />
+
+    <!-- 2. Object Storage (S3 / RustFS) -> ONLY to 1 (WK-payannote) and 2 (WK-speechBrain) -->
+    <line x1="305" y1="463" x2="366" y2="463" stroke="#ef4444" stroke-width="2" marker-start="url(#arr-red)" />
+    <line x1="366" y1="214" x2="366" y2="463" stroke="#ef4444" stroke-width="2" />
+    <circle cx="366" cy="384" r="3.5" fill="#ef4444" />
+    <!-- To 1. WK-payannote -->
+    <line x1="366" y1="214" x2="397" y2="214" stroke="#ef4444" stroke-width="2" marker-end="url(#arr-red)" />
+    <!-- To 2. WK-speechBrain -->
+    <line x1="366" y1="384" x2="397" y2="384" stroke="#ef4444" stroke-width="2" marker-end="url(#arr-red)" />
+
+    <!-- 3. Pipeline Progression inside Center Zone -->
+    <!-- 1 -> 2 (Orange) -->
+    <line x1="530" y1="242" x2="530" y2="316" stroke="#f59e0b" stroke-width="2" marker-end="url(#arr-orange)" />
+    <!-- 2 -> 3 (Blue) -->
+    <line x1="530" y1="414" x2="530" y2="488" stroke="#3b82f6" stroke-width="2" marker-end="url(#arr-blue)" />
+    <!-- 3 -> 4 (Green) -->
+    <path d="M 660 526 L 682 526 L 682 264 L 736 264" fill="none" stroke="#10b981" stroke-width="2" marker-end="url(#arr-green)" />
+    <!-- 3 -> 5 (Purple) -->
+    <path d="M 660 554 L 718 554 L 718 482 L 736 482" fill="none" stroke="#a855f7" stroke-width="2" marker-end="url(#arr-purple)" />
+
+    <!-- 4. Workers -> AI Models / Inference Runtime (Right Zone) -->
+    <!-- 1 & 2 -> PyAnnote & SpeechBrain -->
+    <path d="M 660 195 L 1074 195" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-slate)" />
+    <path d="M 660 367 L 672 367 L 672 215 L 1018 215 L 1018 215 L 1074 215" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-slate)" />
+    <!-- 3 & 4 -> Whisper & BGE-M3 -->
+    <path d="M 660 508 L 690 508 L 690 364 L 1074 364" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-slate)" />
+    <path d="M 996 281 L 1036 281 L 1036 334 L 1074 334" fill="none" stroke="#64748b" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#arr-slate)" />
+    <!-- 5 <-> Ollama Engine (Purple bidirectional) -->
+    <line x1="999" y1="497" x2="1074" y2="497" stroke="#a855f7" stroke-width="2.2" marker-start="url(#arr-purple)" marker-end="url(#arr-purple)" />
+  </svg>
+
+  <!-- Floating Labels -->
+  <div class="wire-label" style="left:212px; top:146px; color:#67e8f9; border-color:rgba(34,211,238,0.35);">consume / publish *-result</div>
+  <div class="wire-label" style="left:216px; top:534px; color:#fca5a5; border-color:rgba(239,68,68,0.35);">media &amp; WAV 16kHz (1 &amp; 2)</div>
+  <div class="wire-label" style="left:992px; top:458px; color:#d8b4fe; border-color:rgba(168,85,247,0.35);">prompt / JSON</div>
+</div>
+</body>
+</html>
