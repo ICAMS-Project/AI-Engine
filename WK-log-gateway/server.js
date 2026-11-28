@@ -3,12 +3,7 @@ const path = require("path");
 const http = require("http");
 const { URL } = require("url");
 const { WebSocketServer } = require("ws");
-const { buildOpenApiSpec, renderSwaggerHtml } = require("./openapi");
-
-const PLAYGROUND_HTML = fs.readFileSync(
-  path.join(__dirname, "playground.html"),
-  "utf8"
-);
+const { renderSwaggerHtml } = require("./openapi");
 
 // ---------------------------------------------------------------------------
 // Load .env (lightweight, no external dependency required)
@@ -92,14 +87,13 @@ const WORKER_HTTP_PROBES = {
 };
 
 // ---------------------------------------------------------------------------
-// State: ring buffer + active SSE / WS subscribers
+// State: ring buffer + active WS subscribers
 // ---------------------------------------------------------------------------
 let pm2Connected = false;
 let busConnected = false;
 let nextEventId = 1;
 const logBuffer = [];
-const sseClients = new Set(); // { res, apps: Set|null, stream: "all"|"out"|"err", includeSelf: boolean }
-const wsClients = new Set(); // { ws, apps: Set|null, stream: "all"|"out"|"err", includeSelf: boolean }
+const wsClients = new Set(); // { ws, apps: Set|null, stream: "all"|"out"|"err", includeSelf: boolean, isAlive: boolean }
 
 function parseAppFilter(appParam) {
   if (!appParam || appParam === "all" || appParam === "*") {
@@ -130,14 +124,12 @@ function matchesClient(client, entry) {
 
 function pushLogEvent(appName, pmId, stream, rawChunk, ts) {
   const text = typeof rawChunk === "string" ? rawChunk : String(rawChunk ?? "");
-  // Split chunk into individual lines, trimming trailing empty line
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   if (lines.length > 1 && lines[lines.length - 1] === "") {
     lines.pop();
   }
 
   for (const line of lines) {
-    // Handle carriage-return progress bars cleanly (keep last visible frame)
     const cleaned = line.includes("\r") ? line.split("\r").pop() : line;
     if (cleaned === "") continue;
 
@@ -153,18 +145,6 @@ function pushLogEvent(appName, pmId, stream, rawChunk, ts) {
     logBuffer.push(entry);
     if (logBuffer.length > BUFFER_SIZE) {
       logBuffer.shift();
-    }
-
-    const serialized = JSON.stringify(entry);
-
-    // Broadcast to SSE subscribers
-    for (const client of sseClients) {
-      if (!matchesClient(client, entry)) continue;
-      try {
-        client.res.write(`id: ${entry.id}\nevent: log\ndata: ${serialized}\n\n`);
-      } catch (_) {
-        sseClients.delete(client);
-      }
     }
 
     // Broadcast to WebSocket subscribers
@@ -229,7 +209,6 @@ function readTailLines(filePath, maxLines, maxBytes = 256 * 1024) {
 
     const content = buffer.toString("utf8");
     const lines = content.replace(/\r\n/g, "\n").split("\n");
-    // Drop possibly truncated first line if we didn't start at byte 0
     if (start > 0 && lines.length > 1) lines.shift();
     if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
 
@@ -308,27 +287,13 @@ const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   const pathname = parsedUrl.pathname;
 
-  // 0. Swagger Docs, OpenAPI JSON, and Realtime UI Playground
-  if (req.method === "GET" && pathname === "/openapi.json") {
+  // 0. Swagger Docs (/docs)
+  if (req.method === "GET" && (pathname === "/docs" || pathname === "/docs/")) {
     const proto = req.headers["x-forwarded-proto"] || "http";
     const origin = req.headers.host ? `${proto}://${req.headers.host}` : "";
-    return sendJson(res, 200, buildOpenApiSpec(origin));
-  }
-
-  if (req.method === "GET" && (pathname === "/docs" || pathname === "/docs/")) {
     setCorsHeaders(res);
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(renderSwaggerHtml());
-    return;
-  }
-
-  if (
-    req.method === "GET" &&
-    (pathname === "/ui" || pathname === "/ui/" || pathname === "/playground")
-  ) {
-    setCorsHeaders(res);
-    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(PLAYGROUND_HTML);
+    res.end(renderSwaggerHtml(origin));
     return;
   }
 
@@ -395,7 +360,6 @@ const server = http.createServer(async (req, res) => {
           uptime_ms: Date.now() - START_TIME,
           pm2_connected: pm2Connected,
           bus_connected: busConnected,
-          sse_clients: sseClients.size,
           ws_clients: wsClients.size
         },
         summary: {
@@ -445,165 +409,12 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  // 3. GET /logs/history?app=all&lines=100&stream=all
-  if (req.method === "GET" && pathname === "/logs/history") {
-    const appParam = parsedUrl.searchParams.get("app") || "all";
-    const streamFilter = parseStreamFilter(parsedUrl.searchParams.get("stream"));
-    const lines = Math.min(
-      2000,
-      Math.max(1, Number(parsedUrl.searchParams.get("lines") || 100))
-    );
-    const { apps, includeSelf } = parseAppFilter(appParam);
-
-    try {
-      const list = await pm2ListAsync();
-      const logs = [];
-
-      for (const proc of list) {
-        if (proc.name === SELF_APP_NAME && !includeSelf) continue;
-        if (apps && !apps.has(proc.name)) continue;
-
-        const env = proc.pm2_env || {};
-        if (streamFilter === "all" || streamFilter === "out") {
-          const outLines = readTailLines(env.pm_out_log_path, lines);
-          for (const msg of outLines) {
-            logs.push({
-              app: proc.name,
-              pm_id: proc.pm_id,
-              stream: "out",
-              message: msg
-            });
-          }
-        }
-        if (streamFilter === "all" || streamFilter === "err") {
-          const errLines = readTailLines(env.pm_err_log_path, lines);
-          for (const msg of errLines) {
-            logs.push({
-              app: proc.name,
-              pm_id: proc.pm_id,
-              stream: "err",
-              message: msg
-            });
-          }
-        }
-      }
-
-      return sendJson(res, 200, {
-        app: appParam,
-        stream: streamFilter,
-        count: logs.length,
-        logs,
-        recent_realtime_count: logBuffer.length
-      });
-    } catch (err) {
-      return sendJson(res, 500, { error: err.message });
-    }
-  }
-
-  // 4. GET /logs/stream?app=all&stream=all&history=50 (SSE realtime)
-  if (req.method === "GET" && pathname === "/logs/stream") {
-    const appParam = parsedUrl.searchParams.get("app") || "all";
-    const streamFilter = parseStreamFilter(parsedUrl.searchParams.get("stream"));
-    const historyCount = Math.min(
-      BUFFER_SIZE,
-      Math.max(0, Number(parsedUrl.searchParams.get("history") ?? 50))
-    );
-    const { apps, includeSelf } = parseAppFilter(appParam);
-
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no"
-    });
-
-    const client = { res, apps, stream: streamFilter, includeSelf };
-    sseClients.add(client);
-
-    res.write(
-      `event: connected\ndata: ${JSON.stringify({
-        app: appParam,
-        stream: streamFilter,
-        ts: Date.now()
-      })}\n\n`
-    );
-
-    // Send recent buffered realtime logs first (or tail from files if buffer is empty)
-    if (historyCount > 0) {
-      const buffered = logBuffer.filter((e) => matchesClient(client, e));
-      if (buffered.length > 0) {
-        for (const entry of buffered.slice(-historyCount)) {
-          res.write(
-            `id: ${entry.id}\nevent: log\ndata: ${JSON.stringify(entry)}\n\n`
-          );
-        }
-      } else {
-        try {
-          const list = await pm2ListAsync();
-          const perApp = Math.max(5, Math.ceil(historyCount / Math.max(1, list.length)));
-          for (const proc of list) {
-            if (proc.name === SELF_APP_NAME && !includeSelf) continue;
-            if (apps && !apps.has(proc.name)) continue;
-            const env = proc.pm2_env || {};
-            if (streamFilter === "all" || streamFilter === "out") {
-              for (const msg of readTailLines(env.pm_out_log_path, perApp)) {
-                res.write(
-                  `event: log\ndata: ${JSON.stringify({
-                    app: proc.name,
-                    pm_id: proc.pm_id,
-                    stream: "out",
-                    message: msg,
-                    history: true
-                  })}\n\n`
-                );
-              }
-            }
-            if (streamFilter === "all" || streamFilter === "err") {
-              for (const msg of readTailLines(env.pm_err_log_path, perApp)) {
-                res.write(
-                  `event: log\ndata: ${JSON.stringify({
-                    app: proc.name,
-                    pm_id: proc.pm_id,
-                    stream: "err",
-                    message: msg,
-                    history: true
-                  })}\n\n`
-                );
-              }
-            }
-          }
-        } catch (_) {
-          // ignore initial history read error
-        }
-      }
-    }
-
-    const heartbeat = setInterval(() => {
-      try {
-        res.write(`: ping ${Date.now()}\n\n`);
-      } catch (_) {
-        clearInterval(heartbeat);
-        sseClients.delete(client);
-      }
-    }, 15000);
-
-    req.on("close", () => {
-      clearInterval(heartbeat);
-      sseClients.delete(client);
-    });
-    return;
-  }
-
   return sendJson(res, 404, {
     error: "Not Found",
     endpoints: [
       "GET /docs (Swagger UI)",
-      "GET /openapi.json",
-      "GET /ui (Realtime Logs & Health Playground)",
       "GET /health",
       "GET /workers",
-      "GET /logs/history?app=all&lines=100",
-      "GET /logs/stream?app=all&history=50 (SSE)",
       "WS  /ws/logs?app=all&history=50"
     ]
   });
@@ -650,11 +461,55 @@ wss.on("connection", async (ws, _req, parsedUrl) => {
     })
   );
 
-  // Send recent logs
+  // Send recent logs (from ring buffer, or tail from PM2 log files if buffer is empty)
   if (historyCount > 0) {
     const buffered = logBuffer.filter((e) => matchesClient(client, e));
-    for (const entry of buffered.slice(-historyCount)) {
-      ws.send(JSON.stringify({ event: "log", data: entry }));
+    if (buffered.length > 0) {
+      for (const entry of buffered.slice(-historyCount)) {
+        ws.send(JSON.stringify({ event: "log", data: entry }));
+      }
+    } else {
+      try {
+        const list = await pm2ListAsync();
+        const perApp = Math.max(5, Math.ceil(historyCount / Math.max(1, list.length)));
+        for (const proc of list) {
+          if (proc.name === SELF_APP_NAME && !includeSelf) continue;
+          if (apps && !apps.has(proc.name)) continue;
+          const env = proc.pm2_env || {};
+          if (streamFilter === "all" || streamFilter === "out") {
+            for (const msg of readTailLines(env.pm_out_log_path, perApp)) {
+              ws.send(
+                JSON.stringify({
+                  event: "log",
+                  data: {
+                    app: proc.name,
+                    pm_id: proc.pm_id,
+                    stream: "out",
+                    message: msg,
+                    history: true
+                  }
+                })
+              );
+            }
+          }
+          if (streamFilter === "all" || streamFilter === "err") {
+            for (const msg of readTailLines(env.pm_err_log_path, perApp)) {
+              ws.send(
+                JSON.stringify({
+                  event: "log",
+                  data: {
+                    app: proc.name,
+                    pm_id: proc.pm_id,
+                    stream: "err",
+                    message: msg,
+                    history: true
+                  }
+                })
+              );
+            }
+          }
+        }
+      } catch (_) {}
     }
   }
 
@@ -756,11 +611,8 @@ server.listen(PORT, HOST, () => {
   console.log("=======================================================");
   console.log(`[*] WK-log-gateway running at http://${HOST}:${PORT}`);
   console.log(`[*] Swagger:  GET http://${HOST}:${PORT}/docs`);
-  console.log(`[*] UI Live:  GET http://${HOST}:${PORT}/ui`);
   console.log(`[*] Health:   GET http://${HOST}:${PORT}/health`);
   console.log(`[*] Workers:  GET http://${HOST}:${PORT}/workers`);
-  console.log(`[*] History:  GET http://${HOST}:${PORT}/logs/history`);
-  console.log(`[*] SSE:      GET http://${HOST}:${PORT}/logs/stream?app=all`);
   console.log(`[*] WS:       WS  ws://${HOST}:${PORT}/ws/logs?app=all`);
   console.log(`[*] Auth:     ${API_KEY ? "ENABLED (API_KEY set)" : "DISABLED (open)"}`);
   console.log("=======================================================");
@@ -770,12 +622,6 @@ server.listen(PORT, HOST, () => {
 function shutdown() {
   console.log("[*] Shutting down WK-log-gateway...");
   clearInterval(wsKeepAlive);
-  for (const client of sseClients) {
-    try {
-      client.res.end();
-    } catch (_) {}
-  }
-  sseClients.clear();
   for (const client of wsClients) {
     try {
       client.ws.close();
