@@ -40,7 +40,7 @@ Backend publish message vào queue `embedding-audio`:
   "userId": "b816bfe7-5703-414f-a93c-da7b9fe5990f",
   "storageObjectId": "fcbaa05e-615c-468b-ba64-05bc30f2a78e",
   "durationSeconds": 104,
-  "file_url": "http://192.168.20.251:7001/voice-samples/audio.wav"
+  "file_url": "http://<S3_ENDPOINT>:7001/voice-samples/audio.wav"
 }
 ```
 
@@ -94,13 +94,12 @@ Sau khi xử lý xong, AI Worker đẩy kết quả vào queue `embedding-audio-
 ```ini
 # Cấu hình mạng FastAPI nội bộ
 HOST=0.0.0.0
-PORT=8000
-WK_VOICE_URL=http://127.0.0.1:8000
+PORT=7894
 
 # RabbitMQ
-RABBITMQ_HOST=100.103.219.4
-RABBITMQ_USER=admin
-RABBITMQ_PASSWORD=...
+RABBITMQ_HOST=<RABBITMQ_HOST>
+RABBITMQ_USER=<RABBITMQ_USER>
+RABBITMQ_PASSWORD=<RABBITMQ_PASSWORD>
 RABBITMQ_PORT=5672
 
 # Hàng đợi Task 1: Voice Sample Embedding Profile

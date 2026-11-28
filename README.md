@@ -107,8 +107,8 @@ Khi chạy `./start.sh` lần đầu trên một máy mới, script tự động
 
 ```bash
 # Cập nhật IP RabbitMQ hoặc HuggingFace Token cho tất cả WK-*/.env và tự động restart PM2
-./set-env.sh --restart RABBITMQ_HOST 100.103.219.4
-./set-env.sh --restart HF_TOKEN hf_your_token_here
+./set-env.sh --restart RABBITMQ_HOST <RABBITMQ_HOST>
+./set-env.sh --restart HF_TOKEN <YOUR_HF_TOKEN>
 ```
 
 ### RabbitMQ Queues (`PORT 5672`)

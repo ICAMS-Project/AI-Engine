@@ -7,10 +7,10 @@ from diarize_utils import slice_audio_segment
 
 def get_s3_client():
     load_dotenv(override=True)
-    s3_endpoint = os.getenv("S3_ENDPOINT", "192.168.20.251")
+    s3_endpoint = os.getenv("S3_ENDPOINT", "")
     s3_port = os.getenv("S3_PORT", "7001")
-    access_key = os.getenv("S3_ACCESS_KEY", "70hS9uziEmRPsm8oUMEd")
-    secret_key = os.getenv("S3_SECRET_KEY", "iLUE067FGIRG17RtAnVzbAZ8ujkwufnb3Bllmiuw")
+    access_key = os.getenv("S3_ACCESS_KEY", "")
+    secret_key = os.getenv("S3_SECRET_KEY", "")
     
     endpoint = f"{s3_endpoint}:{s3_port}" if s3_port else s3_endpoint
     use_ssl = os.getenv("S3_USE_SSL", "false").lower() in ("true", "1") or str(s3_port) == "443"
@@ -52,7 +52,7 @@ def upload_file_to_rustfs(file_path: str, object_name: str = None, bucket_name: 
         content_type=content_type
     )
 
-    s3_endpoint = os.getenv("S3_ENDPOINT", "192.168.20.251")
+    s3_endpoint = os.getenv("S3_ENDPOINT", "")
     s3_port = os.getenv("S3_PORT", "7001")
     scheme = "https" if os.getenv("S3_USE_SSL", "false").lower() in ("true", "1") or str(s3_port) == "443" else "http"
     direct_url = f"{scheme}://{s3_endpoint}:{s3_port}/{bucket}/{object_name}"
@@ -96,7 +96,7 @@ def slice_and_upload_segments_to_rustfs(
     total = len(segments)
     print(f"\n[*] [RustFS] Bắt đầu cắt và upload {total} file segments lên RustFS bucket [{bucket_name}]...")
 
-    s3_endpoint = os.getenv("S3_ENDPOINT", "192.168.20.251")
+    s3_endpoint = os.getenv("S3_ENDPOINT", "")
     s3_port = os.getenv("S3_PORT", "7001")
     scheme = "https" if os.getenv("S3_USE_SSL", "false").lower() in ("true", "1") or str(s3_port) == "443" else "http"
 

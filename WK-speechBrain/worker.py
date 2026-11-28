@@ -17,10 +17,10 @@ from speech_utils import (
 load_dotenv()
 
 # Cấu hình mạng & RabbitMQ
-RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', '100.103.219.4')
+RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', '')
 RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
-RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'admin')
-RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '123@123AbcTH')
+RABBITMQ_USER = os.getenv('RABBITMQ_USER', '')
+RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '')
 
 # 1. Voice Embedding Profile Queues
 QUEUE_NAME = os.getenv('QUEUE_NAME', 'embedding-audio')
@@ -29,8 +29,6 @@ RESULT_QUEUE_NAME = os.getenv('RESULT_QUEUE_NAME', 'embedding-audio-result')
 # 2. Speaker Identification Queues
 QUEUE_NAME_IDENTIFICATION = os.getenv('QUEUE_NAME_IDENTIFICATION', 'Identification')
 RESULT_QUEUE_NAME_IDENTIFICATION = os.getenv('RESULT_QUEUE_NAME_Identification', 'Identification-result')
-
-BASE_AI_URL = os.getenv('WK_VOICE_URL', 'http://127.0.0.1:7894')
 
 
 def process_embedding_message(ch, method, properties, body):

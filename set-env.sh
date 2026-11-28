@@ -15,8 +15,8 @@ if [[ $# -lt 2 ]]; then
   echo "  ./set-env.sh --restart <TEN_BIEN> <GIA_TRI>  # Cập nhật biến và restart PM2 ngay"
   echo ""
   echo "Ví dụ:"
-  echo "  ./set-env.sh --restart RABBITMQ_HOST 100.93.89.16"
-  echo "  ./set-env.sh --restart HF_TOKEN hf_xxx"
+  echo "  ./set-env.sh --restart RABBITMQ_HOST <RABBITMQ_HOST>"
+  echo "  ./set-env.sh --restart HF_TOKEN <YOUR_HF_TOKEN>"
   exit 1
 fi
 

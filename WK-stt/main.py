@@ -67,7 +67,7 @@ async def transcribe_from_url(payload: TranscribeRequest):
     - Nhận URL âm thanh và ID đoạn segment
     - Dùng OpenAI Whisper trích xuất văn bản tiếng Việt
     - Tự động gọi PATCH về Backend NestJS:
-      PATCH http://100.93.89.16:8080/audio-segments/{id}
+      PATCH <BACKEND_URL>/audio-segments/{id}
     """
     # 1. Trích xuất segment_id (hỗ trợ cả audio-segment-id, audio_segment_id, audioSegmentId, ...)
     extra = payload.model_extra or {}

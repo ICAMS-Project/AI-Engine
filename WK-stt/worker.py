@@ -11,10 +11,10 @@ from stt_utils import download_audio_from_url, transcribe_audio, send_transcript
 
 load_dotenv()
 
-RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "100.103.219.4")
+RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", 5672))
-RABBITMQ_USER = os.getenv("RABBITMQ_USER", "admin")
-RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "123@123AbcTH")
+RABBITMQ_USER = os.getenv("RABBITMQ_USER", "")
+RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "")
 
 QUEUE_NAME = os.getenv("QUEUE_NAME", "stt-audio")
 RABBITMQ_QUEUE_STT_RESULT = os.getenv("RABBITMQ_QUEUE_STT_RESULT", "stt-audio-result")

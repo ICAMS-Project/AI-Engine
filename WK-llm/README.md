@@ -53,21 +53,21 @@ File `.env` nằm tại thư mục gốc của `WK-llm`:
 HOST=0.0.0.0
 PORT=8888
 
-# Cấu hình Backend Callback
-BACKEND_URL=http://100.93.89.16:8080/meeting-minutes/callback
+# Cấu hình Backend Callback (tùy chọn)
+BACKEND_URL=http://<BACKEND_HOST>:8080/meeting-minutes/callback
 
 # Model Configuration (Sử dụng Ollama cục bộ)
 LLM_PROVIDER=ollama
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen2.5:3b
-MODEL=qwen2.5:3b
 
 # RabbitMQ Configuration
-RABBITMQ_HOST=100.103.219.4
-RABBITMQ_USER=admin
-RABBITMQ_PASSWORD=123@123AbcTH
+RABBITMQ_HOST=<RABBITMQ_HOST>
+RABBITMQ_USER=<RABBITMQ_USER>
+RABBITMQ_PASSWORD=<RABBITMQ_PASSWORD>
 RABBITMQ_PORT=5672
 QUEUE_NAME=processing-transcription
+RABBITMQ_QUEUE_LLM_RESULT=processing-transcription-result
 ```
 
 ---

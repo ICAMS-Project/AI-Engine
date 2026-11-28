@@ -10,10 +10,10 @@ from llm_utils import process_meeting_json
 load_dotenv()
 
 # Cấu hình RabbitMQ từ .env
-RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "100.103.219.4")
+RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", 5672))
-RABBITMQ_USER = os.getenv("RABBITMQ_USER", "admin")
-RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "123@123AbcTH")
+RABBITMQ_USER = os.getenv("RABBITMQ_USER", "")
+RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "")
 QUEUE_NAME = os.getenv("QUEUE_NAME", "processing-transcription")
 RABBITMQ_QUEUE_LLM_RESULT = os.getenv("RABBITMQ_QUEUE_LLM_RESULT", "processing-transcription-result")
 

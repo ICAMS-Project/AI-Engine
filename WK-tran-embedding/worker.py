@@ -11,10 +11,10 @@ from embedding_utils import process_transcript_payload, load_embedding_model
 load_dotenv()
 
 # Cấu hình RabbitMQ từ .env
-RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "100.103.219.4")
+RABBITMQ_HOST = os.getenv("RABBITMQ_HOST", "")
 RABBITMQ_PORT = int(os.getenv("RABBITMQ_PORT", 5672))
-RABBITMQ_USER = os.getenv("RABBITMQ_USER", "admin")
-RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "123@123AbcTH")
+RABBITMQ_USER = os.getenv("RABBITMQ_USER", "")
+RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "")
 
 # Tên Queue theo yêu cầu
 QUEUE_INPUT = os.getenv("RABBITMQ_QUEUE_TRA", "embedding-audio-tran")

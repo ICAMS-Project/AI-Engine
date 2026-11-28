@@ -329,7 +329,7 @@ def identify_speaker_from_embedding(segment_embedding: list, speaker_candidates:
 def send_identification_result_to_backend(segment_id, speaker_id, confidence_score: float, is_matched: bool, full_name: str = None):
     """
     Gửi kết quả nhận diện speaker về Backend NestJS:
-    PATCH http://100.93.89.16:8080/audio-segments/{id}
+    PATCH <BACKEND_URL>/audio-segments/{id}
     Body: {"person": "<fullName của speaker>"}
     """
     import requests

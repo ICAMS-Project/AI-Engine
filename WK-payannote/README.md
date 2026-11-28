@@ -43,7 +43,7 @@ Backend publish message vào queue `diarization-audio`:
 ```json
 {
   "audioUploadId": 6,
-  "file_url": "http://192.168.20.251:7001/meeting-pipeline/meeting_01.mp4"
+  "file_url": "http://<S3_ENDPOINT>:7001/meeting-pipeline/meeting_01.mp4"
 }
 ```
 
@@ -63,7 +63,7 @@ Sau khi xử lý xong, AI Worker đẩy kết quả vào queue `diarization-audi
   "audio_upload_id": 6,
   "id": 6,
   "task_id": "6",
-  "file_url": "http://192.168.20.251:7001/meeting-pipeline/meeting_01.mp4",
+  "file_url": "http://<S3_ENDPOINT>:7001/meeting-pipeline/meeting_01.mp4",
   "total_speakers": 2,
   "speakers_list": ["SPEAKER_00", "SPEAKER_01"],
   "total_sentences": 5,
@@ -79,8 +79,8 @@ Sau khi xử lý xong, AI Worker đẩy kết quả vào queue `diarization-audi
       "objectKey": "1792006820407-temp_seg_6_1.wav",
       "bucketName": "meeting-diarize",
       "fileSize": 102798,
-      "url": "http://192.168.20.251:7001/meeting-diarize/1792006820407-temp_seg_6_1.wav?X-Amz-...",
-      "direct_url": "http://192.168.20.251:7001/meeting-diarize/1792006820407-temp_seg_6_1.wav",
+      "url": "http://<S3_ENDPOINT>:7001/meeting-diarize/1792006820407-temp_seg_6_1.wav?X-Amz-...",
+      "direct_url": "http://<S3_ENDPOINT>:7001/meeting-diarize/1792006820407-temp_seg_6_1.wav",
       "confidenceScore": 0.95
     }
   ],
@@ -111,22 +111,27 @@ Sau khi xử lý xong, AI Worker đẩy kết quả vào queue `diarization-audi
 HOST=0.0.0.0
 PORT=8008
 
+# Cấu hình S3 / RustFS
+S3_ENDPOINT=<S3_ENDPOINT>
+S3_PORT=7001
+S3_ACCESS_KEY=<S3_ACCESS_KEY>
+S3_SECRET_KEY=<S3_SECRET_KEY>
+S3_BUCKET_DIARIZE=meeting-diarize
+
 # Model Configuration
-HF_TOKEN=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
+HF_TOKEN=<YOUR_HF_TOKEN>
 PYANNOTE_MODEL=pyannote/segmentation-3.0
+MIN_SEGMENT_DURATION=1.0
 
 # RabbitMQ Configuration
-RABBITMQ_HOST=100.103.219.4
-RABBITMQ_USER=admin
-RABBITMQ_PASSWORD=...
+RABBITMQ_HOST=<RABBITMQ_HOST>
+RABBITMQ_USER=<RABBITMQ_USER>
+RABBITMQ_PASSWORD=<RABBITMQ_PASSWORD>
 RABBITMQ_PORT=5672
 
 # Hàng đợi (Queue)
 QUEUE_NAME=diarization-audio
 RESULT_QUEUE_NAME=diarization-audio-result
-
-# Backend API Callback để lưu audio segments về DB
-BACKEND_URL=http://100.93.89.16:7894/audio-segments/upload-audio
 ```
 
 ---

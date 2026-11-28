@@ -10,10 +10,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # Cấu hình RabbitMQ
-RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', '100.103.219.4')
+RABBITMQ_HOST = os.getenv('RABBITMQ_HOST', '')
 RABBITMQ_PORT = int(os.getenv('RABBITMQ_PORT', 5672))
-RABBITMQ_USER = os.getenv('RABBITMQ_USER', 'admin')
-RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '123@123AbcTH')
+RABBITMQ_USER = os.getenv('RABBITMQ_USER', '')
+RABBITMQ_PASSWORD = os.getenv('RABBITMQ_PASSWORD', '')
 QUEUE_NAME = os.getenv('QUEUE_NAME', 'diarization-audio')
 RESULT_QUEUE_NAME = os.getenv('RESULT_QUEUE_NAME', 'diarization-audio-result')
 

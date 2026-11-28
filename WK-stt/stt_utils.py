@@ -187,7 +187,7 @@ def transcribe_audio(audio_path: str, language: str = None, initial_prompt: str 
 def send_transcript_to_backend(segment_id, text: str, confidence_score: float = None):
     """
     Gửi kết quả phiên âm text về Backend NestJS:
-    PATCH http://100.93.89.16:8080/audio-segments/{id}
+    PATCH <BACKEND_URL>/audio-segments/{id}
     Body: {"text": text, "transcript": text}
     """
     backend_template = os.getenv("BACKEND_URL_STT", "").strip()
