@@ -9,22 +9,33 @@ Dịch vụ AI sử dụng Mô hình Ngôn ngữ Lớn (LLM) để tiếp nhận
 ### Bảng `meeting_minutes`
 | Trường | Kiểu dữ liệu | Mô tả |
 | :--- | :--- | :--- |
-| `id` | Integer | ID biên bản cuộc họp |
-| `audio_upload_id` | Integer | Khóa ngoại trỏ đến file ghi âm gốc |
+| `id` | UUID | ID biên bản cuộc họp |
+| `audio_upload_id` | UUID | Khóa ngoại trỏ đến file ghi âm gốc |
 | `generated_at` | Timestamp (ISO) | Thời điểm tạo biên bản |
 | `title` | String | Tiêu đề cuộc họp chuyên nghiệp, súc tích |
 | `participants` | String | Danh sách người tham gia |
 | `summary` | Text | Tóm tắt chi tiết toàn bộ nội dung cuộc họp |
-| `key_decisions` | Text | Các quyết định chính đã được thống nhất |
 | `conclusions` | Text | Đánh giá và kết luận cuộc họp |
 | `status` | String | Trạng thái (`completed`) |
+
+### Bảng `key_decisions`
+| Trường | Kiểu dữ liệu | Mô tả |
+| :--- | :--- | :--- |
+| `id` | UUID | ID quyết định |
+| `meeting_minutes_id` | UUID | Khóa ngoại liên kết với `meeting_minutes.id` |
+| `description` | Text | Nội dung quyết định chính đã được thống nhất |
+| `transcript_ids` | Array<UUID> | Danh sách UUID các transcript liên quan đến quyết định |
+| `decided_by` | String | Người hoặc nhóm đưa ra quyết định |
+| `status` | String | Trạng thái quyết định (`approved`) |
+| `created_at` | Timestamp (ISO) | Thời điểm tạo quyết định |
 
 ### Bảng `action_items`
 | Trường | Kiểu dữ liệu | Mô tả |
 | :--- | :--- | :--- |
-| `id` | Integer | ID nhiệm vụ |
-| `meeting_minutes_id` | Integer | Khóa ngoại liên kết với `meeting_minutes.id` |
+| `id` | UUID | ID nhiệm vụ |
+| `meeting_minutes_id` | UUID | Khóa ngoại liên kết với `meeting_minutes.id` |
 | `description` | Text | Nội dung công việc cụ thể cần làm |
+| `transcript_ids` | Array<UUID> | Danh sách UUID các transcript liên quan đến nhiệm vụ |
 | `start_time` | Timestamp / String | Thời điểm bắt đầu |
 | `deadline` | Timestamp / String | Hạn chót hoàn thành |
 | `status` | String | Trạng thái nhiệm vụ (`pending`) |

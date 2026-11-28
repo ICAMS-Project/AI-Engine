@@ -4,3 +4,5 @@ venv/
 pretrained_models/
 temp_*.wav
 data/
+version1/
+node_modules/

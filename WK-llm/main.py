@@ -4,7 +4,7 @@ import uvicorn
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body, Query
 from pydantic import BaseModel
-from typing import Optional, Any, Dict, List
+from typing import Optional, Any, Dict, List, Union
 from dotenv import load_dotenv
 
 from llm_utils import (
@@ -45,9 +45,11 @@ app = FastAPI(
 class SummarizeRequest(BaseModel):
     model_config = {"extra": "allow"}
 
-    audioUploadId: Optional[int] = None
-    audio_upload_id: Optional[int] = None
+    audioUploadId: Optional[Union[str, int]] = None
+    audio_upload_id: Optional[Union[str, int]] = None
     speakers: Optional[List[Any]] = None
+    transcripts: Optional[List[Any]] = None
+    segments: Optional[List[Any]] = None
     fullTranscriptText: Optional[str] = None
     sync_to_backend: Optional[bool] = False
 
@@ -69,9 +71,9 @@ async def summarize_meeting(
     sync_to_backend: bool = Query(False, description="Tự động đồng bộ kết quả lên Backend NestJS")
 ):
     """
-    API nhận JSON cuộc họp trực tiếp và trích xuất meeting_minutes + action_items:
-    - Nhận vào payload chứa audioUploadId, speakers, fullTranscriptText
-    - Trả về cấu trúc meeting_minutes và action_items chuẩn theo schema
+    API nhận JSON cuộc họp trực tiếp và trích xuất meeting_minutes + key_decisions + action_items:
+    - Nhận vào payload chứa audioUploadId, speakers, transcripts/segments (kèm id) hoặc fullTranscriptText
+    - Trả về cấu trúc meeting_minutes, key_decisions (mảng object) và action_items (mảng object)
     """
     try:
         # Nếu payload có chỉ định sync_to_backend trong body
@@ -101,7 +103,7 @@ async def summarize_from_json_file(
 
 @app.get("/meeting-minutes/process-audio/{audio_upload_id}")
 async def summarize_by_audio_id(
-    audio_upload_id: int,
+    audio_upload_id: str,
     sync_to_backend: bool = Query(False, description="Tự động đồng bộ kết quả lên Backend NestJS")
 ):
     """

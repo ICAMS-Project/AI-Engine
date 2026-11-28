@@ -13,6 +13,7 @@ def main():
     result = process_meeting_json_file(json_path, sync_to_backend=False)
 
     minutes = result.get("meeting_minutes", {})
+    decisions = result.get("key_decisions", [])
     actions = result.get("action_items", [])
 
     print("\n" + "="*70)
@@ -27,17 +28,27 @@ def main():
     print("• TÓM TẮT CUỘC HỌP (Summary):")
     print(f"  {minutes.get('summary')}")
     print("-" * 70)
-    print("• QUYẾT ĐỊNH CHÍNH (Key Decisions):")
-    print(f"  {minutes.get('key_decisions')}")
-    print("-" * 70)
     print("• KẾT LUẬN (Conclusions):")
     print(f"  {minutes.get('conclusions')}")
+    print("="*70)
+    print(f"          QUYẾT ĐỊNH CHÍNH (KEY DECISIONS: {len(decisions)})         ")
+    print("="*70)
+
+    for idx, dec in enumerate(decisions, 1):
+        print(f"[{idx}] {dec.get('description')}")
+        print(f"    - Transcript IDs liên quan: {dec.get('transcript_ids', [])}")
+        print(f"    - Người quyết định:         {dec.get('decided_by') or 'Nhóm'}")
+        print(f"    - Trạng thái:               {dec.get('status')}")
+        print(f"    - Ngày tạo:                 {dec.get('created_at')}")
+        print()
+
     print("="*70)
     print(f"          DANH SÁCH NHIỆM VỤ CẦN LÀM (ACTION ITEMS: {len(actions)})         ")
     print("="*70)
 
     for idx, act in enumerate(actions, 1):
         print(f"[{idx}] {act.get('description')}")
+        print(f"    - Transcript IDs liên quan: {act.get('transcript_ids', [])}")
         print(f"    - Người chịu trách nhiệm: {act.get('person_responsible')}")
         print(f"    - Thời hạn (Deadline):    {act.get('deadline') or 'Chưa xác định'}")
         print(f"    - Bắt đầu (Start Time):   {act.get('start_time') or 'Ngay sau cuộc họp'}")

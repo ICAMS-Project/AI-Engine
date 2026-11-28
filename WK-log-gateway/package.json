@@ -1,0 +1,12 @@
+{
+  "name": "wk-log-gateway",
+  "version": "1.0.0",
+  "description": "Realtime PM2 log streaming (SSE & WebSocket) and worker health gateway for AI Workers",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

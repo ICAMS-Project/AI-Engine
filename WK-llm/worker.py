@@ -56,48 +56,80 @@ def process_message(ch, method, properties, body):
             res = process_meeting_json(data, sync_to_backend=notify_http)
 
             meeting_minutes = res.get("meeting_minutes", {})
+            key_decisions = res.get("key_decisions", [])
             action_items = res.get("action_items", [])
 
-            # Chuẩn hóa danh sách action_items
+            # Chuẩn hóa danh sách key_decisions (chỉ giữ 1 định dạng snake_case, không trùng lặp camelCase)
+            formatted_key_decisions = []
+            for item in key_decisions:
+                if not isinstance(item, dict):
+                    continue
+                transcript_ids = (
+                    item.get("transcript_ids")
+                    if item.get("transcript_ids") is not None
+                    else item.get("transcriptIds", [])
+                )
+                if not isinstance(transcript_ids, list):
+                    transcript_ids = [transcript_ids] if transcript_ids is not None else []
+                formatted_key_decisions.append({
+                    "description": item.get("description", ""),
+                    "transcript_ids": transcript_ids,
+                    "decided_by": item.get("decided_by") or item.get("decidedBy", ""),
+                    "status": item.get("status", "approved"),
+                    "created_at": item.get("created_at") or item.get("createdAt"),
+                })
+
+            # Chuẩn hóa danh sách action_items (kèm transcript_ids, chỉ giữ 1 định dạng snake_case)
             formatted_action_items = []
             for item in action_items:
+                if not isinstance(item, dict):
+                    continue
+                transcript_ids = (
+                    item.get("transcript_ids")
+                    if item.get("transcript_ids") is not None
+                    else item.get("transcriptIds", [])
+                )
+                if not isinstance(transcript_ids, list):
+                    transcript_ids = [transcript_ids] if transcript_ids is not None else []
                 formatted_action_items.append({
                     "description": item.get("description", ""),
-                    "start_time": item.get("start_time") or item.get("startTime"),
-                    "startTime": item.get("start_time") or item.get("startTime"),
+                    "transcript_ids": transcript_ids,
+                    "start_time": item.get("start_time") if item.get("start_time") is not None else item.get("startTime"),
                     "deadline": item.get("deadline"),
                     "status": item.get("status", "pending"),
                     "person_responsible": item.get("person_responsible") or item.get("personResponsible", ""),
-                    "personResponsible": item.get("person_responsible") or item.get("personResponsible", ""),
-                    "created_at": item.get("created_at")
+                    "created_at": item.get("created_at") or item.get("createdAt"),
                 })
 
             result_payload = {
                 "status": "success",
                 "success": True,
-                "audioUploadId": audio_upload_id,
                 "audio_upload_id": audio_upload_id,
-                "meetingId": meeting_id,
                 "meeting_id": meeting_id,
-                "taskId": task_id,
                 "task_id": task_id,
-                "correlationId": correlation_id,
+                "correlation_id": correlation_id,
                 "title": meeting_minutes.get("title", ""),
                 "participants": meeting_minutes.get("participants", ""),
                 "summary": meeting_minutes.get("summary", ""),
-                "key_decisions": meeting_minutes.get("key_decisions") or meeting_minutes.get("keyDecisions", ""),
-                "keyDecisions": meeting_minutes.get("key_decisions") or meeting_minutes.get("keyDecisions", ""),
                 "conclusions": meeting_minutes.get("conclusions", ""),
                 "meeting_minutes": meeting_minutes,
-                "meetingMinutes": meeting_minutes,
+                "key_decisions": formatted_key_decisions,
                 "action_items": formatted_action_items,
-                "actionItems": formatted_action_items,
-                "completedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             }
 
-            # Kèm các trường bổ sung từ input nếu có
+            # Kèm các trường bổ sung từ input nếu có (loại trừ transcript thô và các key camelCase đã được chuẩn hóa sang snake_case)
+            excluded_passthrough = {
+                "fullTranscriptText", "full_transcript_text", "transcript", "text",
+                "transcripts", "segments", "transcriptItems", "transcript_items",
+                "transcriptSegments", "transcript_segments",
+                "audioUploadId", "meetingId", "taskId", "correlationId",
+                "meetingMinutes", "keyDecisions", "actionItems", "completedAt",
+                "notifyBackendHttp", "sync_to_backend",
+                "llmResultQueue", "resultQueue", "result_queue",
+            }
             for k, v in data.items():
-                if k not in result_payload and k not in ["fullTranscriptText", "full_transcript_text", "transcript", "text"]:
+                if k not in result_payload and k not in excluded_passthrough:
                     result_payload[k] = v
 
             task_result["success"] = True
@@ -105,6 +137,7 @@ def process_message(ch, method, properties, body):
 
             print(f"[v] [RabbitMQ LLM] XỬ LÝ HOÀN TẤT TASK ID: {task_id}")
             print(f"[*] Tiêu đề: {meeting_minutes.get('title')}")
+            print(f"[*] Số lượng Key Decisions: {len(formatted_key_decisions)}")
             print(f"[*] Số lượng Action Items: {len(formatted_action_items)}")
 
         except Exception as e:
@@ -161,12 +194,10 @@ def process_message(ch, method, properties, body):
             err_payload = {
                 "status": "failed",
                 "success": False,
-                "audioUploadId": audio_upload_id,
                 "audio_upload_id": audio_upload_id,
-                "taskId": task_id,
                 "task_id": task_id,
                 "error": str(task_result["error"]),
-                "failedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                "failed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
             }
             try:
                 ch.queue_declare(queue=target_result_queue, durable=True)
