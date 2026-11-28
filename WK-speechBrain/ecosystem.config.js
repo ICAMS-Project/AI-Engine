@@ -1,10 +1,17 @@
+const path = require("path");
+
+const interpreter =
+  process.platform === "win32"
+    ? path.join(__dirname, "venv", "Scripts", "python.exe")
+    : path.join(__dirname, "venv", "bin", "python");
+
 module.exports = {
   apps: [
     {
       name: "wk-speechbrain",
       script: "main.py",
-      cwd: "/Users/tanhuynh/Documents/ai-woker/WK-speechBrain",
-      interpreter: "./venv/bin/python",
+      cwd: __dirname,
+      interpreter,
       instances: 1,
       autorestart: true,
       watch: false,

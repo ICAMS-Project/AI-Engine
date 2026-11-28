@@ -3,8 +3,9 @@ module.exports = {
     {
       name: "wk-log-gateway",
       script: "server.js",
-      cwd: "/Users/tanhuynh/Documents/ai-woker/WK-log-gateway",
+      cwd: __dirname,
       instances: 1,
+      exec_mode: "fork",
       autorestart: true,
       watch: false,
       max_memory_restart: "512M",

@@ -45,12 +45,26 @@ const BUFFER_SIZE = Math.max(50, Number(process.env.BUFFER_SIZE || 500));
 const SELF_APP_NAME = process.env.name || "wk-log-gateway";
 const START_TIME = Date.now();
 
-// Load PM2 matching the system daemon version
+// Load PM2 matching the system daemon version across any OS / Node manager
 function loadPm2() {
+  let npmGlobalPm2 = null;
+  try {
+    const { execSync } = require("child_process");
+    const globalRoot = execSync("npm root -g", {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+    if (globalRoot) {
+      npmGlobalPm2 = path.join(globalRoot, "pm2");
+    }
+  } catch (_) {}
+
   const candidates = [
     process.env.PM2_MODULE_PATH,
+    npmGlobalPm2,
     "/opt/homebrew/lib/node_modules/pm2",
     "/usr/local/lib/node_modules/pm2",
+    "/usr/lib/node_modules/pm2",
     "pm2"
   ].filter(Boolean);
 
