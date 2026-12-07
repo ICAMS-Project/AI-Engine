@@ -105,9 +105,26 @@ def download_audio_from_url(url: str, output_path: str, timeout: int = 30, max_r
     raise last_error
 
 
+def _get_wav_duration_sec(audio_path: str):
+    """Đọc nhanh thời lượng file WAV bằng thư viện chuẩn wave (trả về None nếu không phải WAV)."""
+    if not audio_path.lower().endswith(".wav"):
+        return None
+    try:
+        import wave
+        with wave.open(audio_path, "rb") as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate()
+            if rate > 0:
+                return frames / float(rate)
+    except Exception:
+        pass
+    return None
+
+
 def slice_segment_audio_ffmpeg(input_path: str, start_sec: float, end_sec: float, output_path: str, max_duration_sec: float = 300.0) -> bool:
     """
     Cắt đoạn âm thanh từ input_path từ start_sec đến end_sec và chuẩn hoá 16kHz Mono bằng ffmpeg.
+    Tự động bỏ qua cắt nếu input_path là file segment đã được cắt sẵn.
     """
     try:
         start_val = max(0.0, float(start_sec))
@@ -115,6 +132,12 @@ def slice_segment_audio_ffmpeg(input_path: str, start_sec: float, end_sec: float
         duration = max(0.2, end_val - start_val)
         if duration > max_duration_sec:
             duration = max_duration_sec
+
+        # Nếu file WAV đầu vào đã là segment cắt sẵn (ngắn hơn start_val hoặc chỉ dài ~ đúng duration), không cắt tiếp
+        input_dur = _get_wav_duration_sec(input_path)
+        if input_dur is not None:
+            if start_val >= input_dur - 0.1 or (start_val > 0.5 and input_dur <= duration + 1.0):
+                return False
 
         cmd = [
             "ffmpeg", "-y",
@@ -128,9 +151,18 @@ def slice_segment_audio_ffmpeg(input_path: str, start_sec: float, end_sec: float
             output_path
         ]
         res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-        return res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 0
+        if res.returncode == 0 and os.path.exists(output_path) and os.path.getsize(output_path) > 1024:
+            return True
+        if os.path.exists(output_path):
+            os.remove(output_path)
+        return False
     except Exception as e:
         print(f"[!] Lỗi khi cắt segment {start_sec}-{end_sec} qua ffmpeg: {e}")
+        if os.path.exists(output_path):
+            try:
+                os.remove(output_path)
+            except Exception:
+                pass
         return False
 
 def transcribe_audio(audio_path: str, language: str = None, initial_prompt: str = None) -> dict:
